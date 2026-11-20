@@ -19,6 +19,10 @@ const OBCY = 'aaaaaaaa-0000-4000-8000-000000000002';
 
 const BASE = `
 create role anon; create role authenticated; create role service_role;
+-- Jak w Supabase (adwersarz O2): nowe tabele i funkcje w public dostają DOMYŚLNIE wszystkie prawa dla anon/authenticated —
+-- migracja musi je jawnie odebrać (bez tego test praw przechodził „za darmo”).
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 create schema extensions; create extension pgcrypto schema extensions;
 create schema vault;
 create table vault.secrets(id uuid primary key default gen_random_uuid(), name text unique, description text, secret text not null, created_at timestamptz default now());
@@ -166,6 +170,42 @@ await t('A po usunięciu: klucza już nie dostanie (NOT_MEMBER)', KEY, 'NOT_MEMB
 await t('brak klucza głównego w Vault → NO_MASTER_KEY (nowy klucz się nie tworzy)', `update vault.secrets set name='odlozony' where name='terapia_notatki_klucz_glowny_v1'`, 'ok');
 await t('B bez klucza przy braku klucza głównego → NO_MASTER_KEY', KEY, 'NO_MASTER_KEY', { role: 'authenticated', uid: B });
 await t('B: nic nie powstało w note_keys (postgres)', `select count(*)::int c from public.note_keys where member_id='${B}'`, 'ok', { check: r => r[0].c === 0 });
+
+console.log('--- osobna baza: wyścig dwóch kart, DELETE z members, upsert bez dek_id (adwersarz O4) ---');
+const dbr = await mk(`insert into public.meeting_notes(meeting_id,member_id,title,note) values ('${M1}','${A}','plain','x');`);
+const w = runner(dbr);
+await w('0016 (trzecia baza)', sql0016, 'ok');
+// S3: druga karta wstawia wiersz MIĘDZY „nie ma klucza” a INSERT tej karty (PGlite ma jedno połączenie — wyścig odtwarza
+// wyzwalacz testowy, który przy pierwszym INSERT dla D wstawia najpierw „klucz drugiej karty” o znanej treści).
+const RIVAL = Buffer.alloc(32, 7).toString('hex');
+await w('S3: przygotowanie wyścigu (wyzwalacz testowy)', `create table public.s3_flag(on_ boolean); insert into public.s3_flag values (true);
+  create function public.s3_rival() returns trigger language plpgsql as $$
+  begin
+    if new.member_id = '${D}' and (select on_ from public.s3_flag) then
+      update public.s3_flag set on_ = false;
+      insert into public.note_keys(member_id, wrapped_dek, master_ver)
+        select '${D}', extensions.pgp_sym_encrypt_bytea(uuid_send('${D}'::uuid) || decode('${RIVAL}','hex'), s.secret, 'cipher-algo=aes256, compress-algo=0'), 1
+        from vault.secrets s where s.name = 'terapia_notatki_klucz_glowny_v1';
+    end if;
+    return new;
+  end $$;
+  create trigger s3_rival before insert on public.note_keys for each row execute function public.s3_rival();`, 'ok');
+const s3a = await w('S3: karta 1 przegrywa wyścig → dostaje klucz z bazy (karty 2), nie własny wylosowany', KEY, 'ok',
+  { role: 'authenticated', uid: D, check: r => r.length === 1 && Buffer.from(r[0].dek, 'base64').toString('hex') === RIVAL });
+await w('S3: karta 2 (kolejne wołanie) — TEN SAM klucz i wersja; w bazie 1 wiersz', `${KEY}`, 'ok',
+  { role: 'authenticated', uid: D, check: r => r[0].dek === s3a[0]?.dek && r[0].dek_id === s3a[0]?.dek_id });
+await w('S3: kontrola — dokładnie jeden wiersz klucza D', `select count(*)::int c from public.note_keys where member_id='${D}'`, 'ok', { check: r => r[0].c === 1 });
+// kontrola negatywna (adw_wipe_note): karta w trybie jawnym wysyła upsert z szyfrogramem w tytule, pustą treścią i BEZ dek_id
+const wA = await w('A: klucz', KEY, 'ok', { role: 'authenticated', uid: A });
+const CTt = 'rr1:' + 'Q'.repeat(40), CTn = 'rr1:' + 'Z'.repeat(400);
+await w('A: zaszyfrowana notatka aktualną wersją', `update public.meeting_notes set title='${CTt}', note='${CTn}', dek_id='${wA[0]?.dek_id}' where member_id='${A}' returning 1`, 'ok',
+  { role: 'authenticated', uid: A, check: r => r.length === 1 });
+await w('upsert bez dek_id (szyfrogram w tytule, pusta treść) → KEY_STALE, treść nie wymazana', `insert into public.meeting_notes(meeting_id,member_id,title,note) values ('${M1}','${A}','${CTt}','')
+  on conflict (meeting_id,member_id) do update set title=excluded.title, note=excluded.note returning 1`, 'KEY_STALE', { role: 'authenticated', uid: A });
+await w('kontrola: treść A dalej w bazie', `select char_length(note) l from public.meeting_notes where member_id='${A}'`, 'ok', { check: r => r[0].l === CTn.length });
+await w('S6: DELETE z members (nie zmiana statusu) → klucz i notatki A znikają', `delete from public.members where id='${A}'; select (select count(*)::int from public.note_keys where member_id='${A}') k, (select count(*)::int from public.meeting_notes where member_id='${A}') n`,
+  'ok', { check: r => r[0].k === 0 && r[0].n === 0 });
+await w('S6 kontrola: klucz D (nieusuniętego) zostaje', `select count(*)::int c from public.note_keys where member_id='${D}'`, 'ok', { check: r => r[0].c === 1 });
 
 console.log('--- osobna baza: jawny tytuł > 200 (nie powinno być) → czytelny komunikat, nic nie zostaje ---');
 const db3 = await mk(`alter table public.meeting_notes drop constraint meeting_notes_title_check; insert into public.meeting_notes(meeting_id,member_id,title,note) values ('${M1}','${B}', repeat('x', 250),'x');`);

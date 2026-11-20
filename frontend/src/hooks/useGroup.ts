@@ -1,7 +1,7 @@
 // PATH: src/hooks/useGroup.ts | REQ-ID: TERAPIA-HOOK-01
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { groupData } from '../services/groupData';
-import { STALE_MSG, isPlainNote, vaultInit, vaultNotice, vaultOpen, vaultRefresh, vaultSeal, vaultState, vaultSubscribe } from '../services/noteVault';
+import { STALE_MSG, isPlainNote, vaultInit, vaultNotice, vaultOpen, vaultRecheck, vaultRefresh, vaultSeal, vaultState, vaultSubscribe, vaultWatchAvailability } from '../services/noteVault';
 import { notatekGen } from '../services/noteMigration';
 import { clipUnits } from '../services/noteCrypto';
 import type { Announcement, Attachment, Group, Homework, Material, Meeting, MeetingNote, Member, MembershipStatus, Message, ProgramTopic } from '../types/group';
@@ -98,17 +98,27 @@ export function useGroup() {
       groupData.homework(), groupData.homeworkDone(),
       groupData.storageUsage ? groupData.storageUsage() : Promise.resolve(null),
       // błąd odczytu notatek ≠ „brak notatek”: osobny stan, ekran blokuje edycję
-      groupData.myNotes().then(r => viewNotes(r), () => viewNotes('error')),
+      groupData.myNotes().then(r => r, () => 'error' as const),
       groupData.program().then(
         (r): ProgramLoad => ({ program: r, programError: false }),
         (): ProgramLoad => ({ program: [], programError: true })),
     ]);
-    setState({ loading: false, group, members, meetings, materials, announcements, messages, homework, hwDone, usage, ...notes, ...prog });
+    // widok notatek liczony PO wczytaniu reszty, wg bieżącego stanu sejfu; gdy sejf zmienił się w trakcie (np. klucz albo
+    // „baza bez 0016” doszły, kiedy efekt niżej pomijał niegotowy stan) — przelicz jeszcze raz, żeby nie utknąć w „Wczytuję…”
+    const snap = vaultState();
+    const view = await viewNotes(notes);
+    setState({ loading: false, group, members, meetings, materials, announcements, messages, homework, hwDone, usage, ...view, ...prog });
+    if (vaultState() !== snap) {
+      const again = await viewNotes(rawNotes.current);
+      setState(s => ({ ...s, ...again }));
+    }
   }, [loadMembers, viewNotes]);
 
   useEffect(() => { void load(); }, [load]);
   // sejf notatek: klucz zalogowanej osoby z bazy (w Supabase uid jest ustawiony, zanim ekrany się pokażą)
   useEffect(() => { void vaultInit(); }, []);
+  // O1 adwersarza: baza bez 0016 → po wgraniu migracji karta przechodzi w tryb szyfrowany sama (powrót do karty / okna)
+  useEffect(() => vaultWatchAvailability(), []);
   // Zmiana stanu sejfu → przelicz widok notatek. Przy NOWYM kluczu (pierwsze wczytanie, wymiana): stare jawne notatki
   // szyfrujemy i zapisujemy (kontrola odszyfrowania przed zapisem; błąd jednej nie zatrzymuje reszty i niczego nie kasuje).
   useEffect(() => {
@@ -204,6 +214,7 @@ export function useGroup() {
     // limity i „pusta = błąd” liczone na JAWNYM tekście (szyfrogram jest dłuższy i nigdy pusty)
     const t = clipUnits(title.trim(), 200); const n = clipUnits(note, 20000); // po pełnych znakach (emoji)
     if (!t && !n.trim()) throw new Error('Pusta notatka — nic nie zapisano (usuwanie tylko przyciskiem).');
+    await vaultRecheck();                                // O1: tryb jawny — może 0016 już jest (najwyżej co 30 s)
     const once = async () => {
       const sealed = await vaultSeal(meetingId, t, n);   // brak klucza → błąd; NIGDY nie wyślemy jawnie do zaszyfrowanej bazy
       return groupData.saveMyNote(meetingId, sealed.title, sealed.note, sealed.dekId);

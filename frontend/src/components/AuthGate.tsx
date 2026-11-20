@@ -7,7 +7,7 @@ import type { Session } from '@supabase/supabase-js';
 import { Clock, LogOut, Mail, ShieldX } from 'lucide-react';
 import { DATA_MODE, GOOGLE_LOGIN, redirectUrl, supabase } from '../services/supabaseClient';
 import { supabaseSource } from '../services/groupData';
-import { vaultForgetUser, vaultSignOut } from '../services/noteVault';
+import { vaultForgetUser, vaultInit, vaultSignOut } from '../services/noteVault';
 import { RULES_VERSION } from '../demo/rules';
 import { Onboarding } from './Onboarding';
 import { CrisisBox } from './RulesPanel';
@@ -194,6 +194,7 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const loadMe = useCallback(async () => {
     if (!uid) return;
     supabaseSource?.setUser(uid);
+    void vaultInit(); // O3: zmiana osoby bez przeładowania — klucz NOWEJ osoby (vaultInit sam czyści poprzednią)
     let m, c, a;
     try {
       [m, c, a] = await Promise.all([

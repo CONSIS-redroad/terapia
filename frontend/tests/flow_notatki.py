@@ -22,6 +22,7 @@ Sprawdza:
      O2  klucz wymieniony w bazie, karta ze starym kluczem zapisuje → KEY_STALE → sama pobiera nowy i zapisuje (kontrola:
          świeża karta czyta tekst); nieczytelna notatka ma „Usuń tę notatkę” (kontrola: po usunięciu edytor wraca);
      KEY klucza nie da się pobrać → komunikat + „Spróbuj ponownie”, edycja wyłączona (kontrola: po ponowieniu edytor);
+     O1(D043) baza bez 0016, a w niej szyfrogram → notatka nieczytelna bez edycji i bez „Usuń” (kontrola: z kluczem otwiera się);
  13. RUNDA 2: R2-1 długa (20 000 zn., polskie znaki) jawna notatka szyfruje się (warunek migracji bez treści w URL — demo
      udaje limit bramki); kontrola: migracja, która pada, daje komunikat „Nie udało się zaszyfrować N notatek”;
      R2-3 zapis padł po zmianie zajęć (edytor odmontowany) → trwały komunikat + „Pokaż niezapisany tekst” (kontrola:
@@ -274,7 +275,7 @@ def load_error(br, a, fails):
 
 RESET_JS = """() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1') || '{"extraMessages":[],"memberStatus":{}}');
     delete s.noteDek; delete s.noteKey; s.myNotes = {}; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s));
-    for (const k of ['terapia_test_save_delay', 'terapia_test_save_fail', 'terapia_test_key_fail', 'terapia_test_key_delay']) localStorage.removeItem(k); }"""
+    for (const k of ['terapia_test_save_delay', 'terapia_test_save_fail', 'terapia_test_key_fail', 'terapia_test_key_delay', 'terapia_test_key_unavailable']) localStorage.removeItem(k); }"""
 
 
 def _page(ctx, url):
@@ -434,6 +435,42 @@ def klucz_niedostepny(br, a, fails):
     return r
 
 
+def tryb_jawny_szyfrogram(br, a, fails):
+    """O1 adwersarza D043: karta w trybie jawnym (baza bez 0016 — demo: 'terapia_test_key_unavailable') widzi szyfrogram z innego
+    urządzenia → notatka nieczytelna, BEZ edytora i BEZ „Usuń”, szyfrogram nie trafia do pól. Kontrola: bez flagi ta sama
+    notatka otwiera się normalnie."""
+    r: dict = {}
+    ctx, pg, errs = _ctx(br)
+    pg.goto(a.url, wait_until='load'); pg.wait_for_timeout(800)
+    pg.evaluate(RESET_JS)
+    pg.reload(wait_until='load')
+    sec = _goto_notes(pg); _ready(pg)
+    _write(pg, sec, 'Tajny tytuł', 'Tajna treść z innego urządzenia')
+    sec.get_by_role('status').filter(has_text='Zapisano').wait_for(timeout=8000)
+    pg.evaluate("localStorage.setItem('terapia_test_key_unavailable', '1')")
+    pg.reload(wait_until='load')
+    sec = _goto_notes(pg); _ready(pg)
+    pg.wait_for_timeout(500)
+    r['komunikat'] = sec.get_by_role('alert').first.inner_text() if sec.get_by_role('alert').count() else ''
+    r['pola_edycji'] = sec.locator('input, textarea').count()
+    r['przycisk_usun'] = sec.get_by_role('button', name='Usuń tę notatkę', exact=True).count() + sec.get_by_role('button', name='Usuń moją notatkę', exact=True).count()
+    r['rr1_na_stronie'] = 'rr1:' in pg.evaluate("document.body.innerText") or pg.evaluate("[...document.querySelectorAll('textarea,input')].some(e => e.value.startsWith('rr1:'))")
+    if 'zaszyfrowana' not in r['komunikat'] or r['pola_edycji'] or r['przycisk_usun'] or r['rr1_na_stronie']:
+        fails.append(f"O1 tryb jawny: {r['komunikat']!r}, pola {r['pola_edycji']}, usuń {r['przycisk_usun']}, rr1 na stronie {r['rr1_na_stronie']}")
+    sec.scroll_into_view_if_needed()
+    pg.screenshot(path=os.path.join(a.out, 'light_10_tryb_jawny_szyfrogram.png'))
+    pg.evaluate("localStorage.removeItem('terapia_test_key_unavailable')")
+    pg.reload(wait_until='load')
+    sec = _goto_notes(pg); _ready(pg)
+    r['kontrola_z_kluczem'] = list(_vals(sec))
+    if r['kontrola_z_kluczem'] != ['Tajny tytuł', 'Tajna treść z innego urządzenia']:
+        fails.append(f"O1 kontrola: z kluczem notatka nie otwiera się ({r['kontrola_z_kluczem']!r})")
+    r['bledy_konsoli'] = errs[:]
+    fails += [f'O1 tryb jawny: {e}' for e in errs]
+    ctx.close()
+    return r
+
+
 def _unsaved_text(pg):
     """„Pokaż niezapisany tekst” w trwałym komunikacie → treść pola (albo '')."""
     btn = pg.get_by_role('button', name='Pokaż niezapisany tekst', exact=True)
@@ -544,6 +581,7 @@ def main() -> int:
         rep['O1_migracja_wyscig'] = o1_migracja_wyscig(br, a, fails)
         rep['O2_klucz_wymieniony'] = o2_klucz_wymieniony(br, a, fails)
         rep['klucz_niedostepny'] = klucz_niedostepny(br, a, fails)
+        rep['O1_tryb_jawny_szyfrogram'] = tryb_jawny_szyfrogram(br, a, fails)
         rep['R2_1_dluga_notatka'] = r2_1_dluga_notatka(br, a, fails)
         rep['R2_3_zapis_padl_po_zmianie_zajec'] = r2_3_zapis_padl_po_zmianie_zajec(br, a, fails)
         for scheme in ('light', 'dark'):

@@ -14,6 +14,13 @@
 //   R2-3  — niezapisany tekst (błąd zapisu, edytor już odmontowany) tylko w pamięci karty (`unsaved`), do skopiowania.
 //   R3-2/R4-1 — nic po poprzedniej osobie: zmiana osoby/wylogowanie czyści klucz, tekst i komunikat; spóźniony tekst
 //           innej osoby (pętla odmontowanego edytora) jest porzucany.
+// Adwersarz D043 (20.11):
+//   O1 — „unavailable” nie jest już trwały: karta pyta ponownie o funkcję klucza (focus / powrót do karty / przed zapisem,
+//        najwyżej co RECHECK_MS); gdy 0016 już jest — przechodzi w tryb szyfrowany bez przeładowania. W trybie jawnym każde
+//        pole wyglądające na szyfrogram = notatka `unreadable` (edycja i nadpisanie zablokowane), a po zobaczeniu
+//        jakiegokolwiek szyfrogramu w tej sesji zapis jawny jest odrzucany (baza jest już szyfrowana gdzie indziej).
+//   O3 — zmiana osoby bez przeładowania: AuthGate woła vaultInit po ustawieniu nowego uid; vaultRetry() = ponowne pobranie
+//        także z „wczytuję” (zawieszone żądanie), przycisk pokazuje NoteKeyStatus po czasie.
 // Odpadło razem z PIN-em: ustawianie/zmiana/reset PIN-u, blokada po bezczynności i „Zablokuj” (bez PIN-u odblokowanie
 // byłoby automatyczne — blokada niczego by nie chroniła), R3-1 (ukrywanie niezapisanego tekstu przy blokadzie).
 // Bez wartościowego importu groupData (źródło wstrzykuje groupData.ts przez vaultSetSource) — test jednostkowy w samym Node
@@ -47,6 +54,8 @@ export interface VaultState {
   notice?: string;
 }
 
+/** Jak często (najwyżej) karta w trybie jawnym pyta, czy funkcja klucza już jest (O1 adwersarza). */
+export const RECHECK_MS = 30_000;
 /** Ile najdłużej wylogowanie czeka na dokończenie zapisów (wolne łącze). Potem i tak wylogowuje, z komunikatem. */
 const DRAIN_MAX_MS = 30_000;
 
@@ -58,6 +67,9 @@ let gen = 0;
 /** Numer bieżącego pobierania klucza — odpowiedź starszego (po zmianie osoby / ponowieniu) jest porzucana. */
 let loadSeq = 0;
 let loading: Promise<void> | null = null;
+/** Tryb jawny (bez 0016): kiedy ostatnio pytaliśmy o funkcję klucza i czy w tej sesji widzieliśmy szyfrogram (O1). */
+let lastCheck = 0;
+let seenCipher = false;
 const listeners = new Set<() => void>();
 
 const notify = () => listeners.forEach(f => f());
@@ -151,7 +163,13 @@ async function load(me: string): Promise<void> {
   try {
     const r = await source().myNoteKey();
     if (seq !== loadSeq || me !== uid) return;
-    if (r === 'unavailable') { dek = null; dekId = null; gen++; emit({ status: 'unavailable' }); return; }
+    lastCheck = Date.now();
+    if (r === 'unavailable') {
+      const was = state.status === 'unavailable';
+      dek = null; dekId = null;
+      if (!was) { gen++; emit({ status: 'unavailable' }); }
+      return;
+    }
     const key = await importDEK(r.dek);
     if (seq !== loadSeq || me !== uid) return;
     const changed = r.dekId !== dekId || !dek;
@@ -170,12 +188,44 @@ async function load(me: string): Promise<void> {
 export function vaultInit(): Promise<void> {
   const me = source().currentUserId();
   if (me !== uid) { vaultForgetUser(); uid = me; }
+  if (!me) return Promise.resolve();                 // nikt jeszcze niezalogowany — AuthGate zawoła po ustawieniu uid (O3)
   if (state.status === 'ready' || state.status === 'unavailable') return Promise.resolve();
   if (!loading) {
     if (state.status !== 'loading') emit({ status: 'loading' });
     loading = load(me).finally(() => { loading = null; });
   }
   return loading;
+}
+
+/** „Spróbuj ponownie” — także gdy poprzednie pobieranie zawisło (O3): nowe żądanie, starsze odpowiedzi porzucane. */
+export function vaultRetry(): Promise<void> {
+  const me = source().currentUserId();
+  if (me !== uid) { vaultForgetUser(); uid = me; }
+  if (!me) return Promise.resolve();
+  if (state.status !== 'loading') emit({ status: 'loading' });
+  loading = load(me).finally(() => { loading = null; });
+  return loading;
+}
+
+/** Tryb jawny (baza bez 0016): czy funkcja klucza już jest? Najwyżej co RECHECK_MS (force — bez limitu). Gdy jest —
+ *  stan „ready” (nowy gen → useGroup szyfruje stare jawne notatki) bez przeładowania strony (O1). */
+export async function vaultRecheck(force = false): Promise<void> {
+  if (state.status !== 'unavailable' || !uid) return;
+  if (!force && Date.now() - lastCheck < RECHECK_MS) return;
+  lastCheck = Date.now();
+  if (loading) { await loading; return; }
+  loading = load(uid).finally(() => { loading = null; });
+  await loading;
+}
+
+/** Podpina ponowne sprawdzanie trybu jawnego pod powrót do karty / okna. Zwraca odpięcie (useGroup). */
+export function vaultWatchAvailability(): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onFocus = () => { void vaultRecheck(); };
+  const onVis = () => { if (document.visibilityState === 'visible') void vaultRecheck(); };
+  window.addEventListener('focus', onFocus);
+  document.addEventListener('visibilitychange', onVis);
+  return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVis); };
 }
 
 /** Pobierz klucz ponownie (KEY_STALE, nieczytelne notatki). true = klucz się ZMIENIŁ (nowa wersja). Sieć padła → false. */
@@ -200,6 +250,7 @@ export async function vaultSignOut(): Promise<boolean> {
 export function vaultForgetUser() {
   loadSeq++;                       // spóźniona odpowiedź z kluczem poprzedniej osoby nie wróci do pamięci
   dek = null; dekId = null; uid = ''; loading = null; gen++;
+  lastCheck = 0; seenCipher = false;
   state = { status: 'loading', gen };
   notify();
 }
@@ -208,7 +259,14 @@ export function vaultForgetUser() {
 /** Zaszyfruj notatkę do zapisu. Bez 0016 (unavailable) — jawnie, jak przed 0.16 (dekId undefined = bez kolumny).
  *  Brak klucza → błąd (nic nie idzie jawnie do zaszyfrowanej bazy). */
 export async function vaultSeal(meetingId: string, title: string, note: string): Promise<{ title: string; note: string; dekId?: string }> {
-  if (state.status === 'unavailable') return { title, note };
+  if (state.status === 'unavailable') {
+    // O1(c): w tej sesji widzieliśmy szyfrogram → baza jest już szyfrowana (inne urządzenie / nowa wersja) — jawnie NIE zapisujemy
+    if (seenCipher) {
+      void vaultRecheck(true);
+      throw new Error('Notatki są już szyfrowane na innym urządzeniu — odśwież stronę. Skopiuj najpierw wpisany tekst.');
+    }
+    return { title, note };
+  }
   const key = dek, id = dekId, me = uid;
   if (!key || !id || !me) throw new Error('Klucz notatek jeszcze się nie wczytał — spróbuj za chwilę.');
   const t = await encryptField(title, key, me, meetingId, 'title');
@@ -221,7 +279,18 @@ export async function vaultSeal(meetingId: string, title: string, note: string):
 
 /** Odszyfruj notatki z bazy. Niedająca się odczytać → `unreadable` (edycja tej jednej zablokowana, można ją usunąć). */
 export async function vaultOpen(raw: Record<string, MeetingNote>): Promise<Record<string, MeetingNote>> {
-  if (state.status === 'unavailable') return raw;
+  if (state.status === 'unavailable') {
+    // O1(a): bez klucza szyfrogram NIE jest treścią — notatka nieczytelna (edycja i nadpisanie zablokowane)
+    const out: Record<string, MeetingNote> = {};
+    for (const [id, n] of Object.entries(raw)) {
+      if (isEncrypted(n.title) || isEncrypted(n.note)) {
+        seenCipher = true;
+        out[id] = { ...n, title: '', note: '', unreadable: true };
+      } else out[id] = n;
+    }
+    if (seenCipher) void vaultRecheck(true);
+    return out;
+  }
   const key = dek, me = uid;
   if (!key) return {};
   const out: Record<string, MeetingNote> = {};

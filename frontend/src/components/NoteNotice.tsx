@@ -3,27 +3,43 @@
 //   • NoteKeyStatus — w sekcji „Moje notatki”, dopóki klucz się wczytuje / nie dał się pobrać / stare notatki się szyfrują;
 //   • NoteNotice   — trwały komunikat globalny (O4/R2-3): zmiana notatki nie została zapisana, a edytora już nie ma
 //                    (zmiana zajęć, wylogowanie). Niezapisany tekst — tylko z pamięci tej karty, do skopiowania.
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import { useNoteVault } from '../hooks/useGroup';
-import { vaultDismissNotice, vaultInit } from '../services/noteVault';
+import { vaultDismissNotice, vaultRetry } from '../services/noteVault';
 
+/** Po ilu ms „Wczytuję notatki…” pokazuje „Spróbuj ponownie” (O3). Demo: test może skrócić (localStorage). */
+const LOADING_RETRY_MS = (() => { try { return Number(localStorage.getItem('terapia_test_retry_ms')) || 10_000; } catch { return 10_000; } })();
 const btnGhost = 'tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-line text-fg2 text-sm hover:bg-surf2 cursor-pointer disabled:opacity-50';
 
 /** Zamiast edytora, gdy klucza notatek jeszcze nie ma w pamięci (albo trwa szyfrowanie starych notatek). */
 export const NoteKeyStatus: React.FC = () => {
   const v = useNoteVault();
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState(false);
+  // O3: wczytywanie trwa podejrzanie długo (zawieszone żądanie / zmiana osoby) — pokaż „Spróbuj ponownie” także tutaj
+  useEffect(() => {
+    setSlow(false);
+    if (v.status !== 'loading') return;
+    const t = setTimeout(() => setSlow(true), LOADING_RETRY_MS);
+    return () => clearTimeout(t);
+  }, [v.status, v.gen]);
+  const retry = <button className={btnGhost} disabled={busy} onClick={() => { setBusy(true); void vaultRetry().finally(() => setBusy(false)); }}>
+    {busy ? 'Próbuję…' : 'Spróbuj ponownie'}
+  </button>;
   if (v.status === 'error') return (
     <div className="mt-2 space-y-2">
       <p role="alert" className="flex items-start gap-1.5 text-sm text-bad"><AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
         Nie udało się pobrać klucza do notatek (brak połączenia?). Notatki są bezpieczne — spróbuj za chwilę.</p>
-      <button className={btnGhost} disabled={busy} onClick={() => { setBusy(true); void vaultInit().finally(() => setBusy(false)); }}>
-        {busy ? 'Próbuję…' : 'Spróbuj ponownie'}
-      </button>
+      {retry}
     </div>
   );
-  return <p className="mt-2 text-sm text-mut" role="status">{v.status === 'ready' ? 'Szyfruję i otwieram notatki…' : 'Wczytuję notatki…'}</p>;
+  return (
+    <div className="mt-2 space-y-2">
+      <p className="text-sm text-mut" role="status">{v.status === 'ready' ? 'Szyfruję i otwieram notatki…' : 'Wczytuję notatki…'}</p>
+      {slow && v.status === 'loading' && retry}
+    </div>
+  );
 };
 
 /** Trwały komunikat globalny (O4/R2-3). „Zamknij” zapomina niezapisany tekst. */

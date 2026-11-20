@@ -197,11 +197,14 @@ const NoteEditor: React.FC<Props & { encrypted: boolean }> = ({ meetingId, note,
       {loadError ? (
         <div className="mt-2 space-y-2">
           <p role="alert" className="flex items-start gap-1.5 text-sm text-bad">
-            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{unreadable
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{unreadable && !encrypted
+              ? 'Ta notatka jest zaszyfrowana, a ta karta jeszcze nie ma klucza — odśwież stronę. (Edycja i usuwanie wyłączone, żeby jej nie stracić).'
+              : unreadable
               ? 'Tej notatki nie da się odszyfrować (uszkodzona albo zapisana kluczem, którego już nie ma). Edycja wyłączona — możesz ją usunąć i napisać od nowa.'
               : 'Nie udało się wczytać notatek — spróbuj później. (Edycja wyłączona, żeby nie nadpisać zapisanej notatki).'}
           </p>
-          {unreadable && deleteUi('Usuń tę notatkę')}
+          {/* O1 adwersarza: bez klucza (tryb jawny) szyfrogramu NIE kasujemy — to może być ważna notatka z innego urządzenia */}
+          {unreadable && encrypted && deleteUi('Usuń tę notatkę')}
           {unreadable && state === 'error' && <p role="status" className="text-sm text-bad">{err}</p>}
         </div>
       ) : !open ? (

@@ -282,11 +282,12 @@ class DemoSource implements GroupDataSource {
     delete notes[meetingId];
     s.myNotes = notes; writeLocal(s);
   }
-  async myNoteKey(): Promise<NoteKey> {
+  async myNoteKey(): Promise<NoteKey | 'unavailable'> {
     const delay = Number(testFlag('terapia_test_key_delay')) || 0;   // test: wolne pobieranie klucza
     if (delay > 0) await new Promise(r => setTimeout(r, delay));
     const fail = testFlag('terapia_test_key_fail');                   // test: klucza nie da się pobrać (sieć)
     if (fail) throw new Error(fail);
+    if (testFlag('terapia_test_key_unavailable')) return 'unavailable' as const;   // test: baza bez 0016 (O1 adwersarza)
     const s = readLocal();
     if (!s.noteDek) {                                                 // jak w bazie: tworzony przy pierwszym wołaniu
       const raw = globalThis.crypto.getRandomValues(new Uint8Array(32));
