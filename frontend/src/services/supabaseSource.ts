@@ -3,8 +3,7 @@
 // Uprawnienia egzekwuje BAZA (RLS + funkcje w 0001_init.sql); tutaj tylko tłumaczenie wierszy na typy aplikacji.
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { makeThumb, THUMB_SUFFIX } from './files';
-import { clipNote, clipTitle, type GroupDataSource } from './groupData';
-import type { NoteKeyRecord } from './noteCrypto';
+import { clipNote, clipTitle, type GroupDataSource, type NoteKey } from './groupData';
 import { migrationFilter } from './noteMigration';
 import type { Announcement, Attachment, Group, Homework, Material, Meeting, MeetingNote, Member, MembershipStatus, Message, ProgramTopic } from '../types/group';
 import { FILES_BUCKET, supabase } from './supabaseClient';
@@ -35,6 +34,12 @@ const SIGNED_TTL = 60 * 60; // podpisane adresy plików ważne 1 h (bucket jest 
 function isMissingTable(e: { code?: string; message?: string }): boolean {
   if (e.code === '42P01' || e.code === 'PGRST205') return true;
   return /relation .* does not exist|could not find the table .* in the schema cache/i.test(e.message ?? '');
+}
+
+/** Funkcji (RPC) nie ma w bazie — migracja jeszcze niewgrana (PostgREST: PGRST202; Postgres: 42883). */
+function isMissingFunction(e: { code?: string; message?: string }): boolean {
+  if (e.code === 'PGRST202' || e.code === '42883') return true;
+  return /could not find the function|function .* does not exist/i.test(e.message ?? '');
 }
 
 export class SupabaseSource implements GroupDataSource {
@@ -354,31 +359,17 @@ export class SupabaseSource implements GroupDataSource {
     must(await sb().from('meeting_notes').delete().eq('meeting_id', meetingId).eq('member_id', this.uid));
   }
 
-  /** Mój owinięty klucz notatek (RLS 0016: tylko własny wiersz; admin też nie widzi cudzych). */
-  async noteKey(): Promise<NoteKeyRecord | null | 'unavailable'> {
-    const r = await sb().from('note_keys').select('wrapped_dek,salt,iter,dek_id').eq('member_id', this.uid).maybeSingle();
+  /** MÓJ klucz notatek (0016, D043): funkcja bazy zwraca go tylko zalogowanej osobie (auth.uid()), tworzy przy pierwszym
+   *  wołaniu. Wartości nigdzie nie logujemy i nie zapisujemy — idzie prosto do noteVault (import jako nieeksportowalny). */
+  async myNoteKey(): Promise<NoteKey | 'unavailable'> {
+    const r = await sb().rpc('moj_klucz_notatek');
     if (r.error) {
-      if (isMissingTable(r.error)) return 'unavailable'; // baza bez 0016 — notatki jawne jak przed 0.16
+      if (isMissingFunction(r.error)) return 'unavailable'; // baza bez 0016 — notatki jawne jak przed 0.16
       throw new Error(r.error.message);
     }
-    const d = r.data as { wrapped_dek: string; salt: string; iter: number; dek_id: string } | null;
-    return d ? { wrappedDek: d.wrapped_dek, salt: d.salt, iter: d.iter, dekId: d.dek_id } : null;
-  }
-
-  async createNoteKey(rec: NoteKeyRecord) {
-    const r = await sb().from('note_keys').insert({ member_id: this.uid, wrapped_dek: rec.wrappedDek, salt: rec.salt, iter: rec.iter, dek_id: rec.dekId });
-    // insert, NIE upsert — nie nadpisze klucza z innego urządzenia; 23503 = brak konta (nie powinno się zdarzyć po 0016: FK do auth.users)
-    if (r.error) throw new Error(r.error.code === '23505' ? 'KEY_EXISTS' : r.error.code === '23503' ? 'NO_ACCOUNT' : r.error.message);
-  }
-
-  async replaceNoteKey(oldWrapped: string, rec: NoteKeyRecord) {
-    const rows = must(await sb().from('note_keys').update({ wrapped_dek: rec.wrappedDek, salt: rec.salt, iter: rec.iter }) // dek_id bez zmian
-      .eq('member_id', this.uid).eq('wrapped_dek', oldWrapped).select('member_id')) as unknown[];
-    if (!rows?.length) throw new Error('KEY_CHANGED');
-  }
-
-  async resetMyNotes() {
-    must(await sb().rpc('note_keys_reset')); // klucz + wszystkie moje notatki w jednej transakcji (0016)
+    const row = (Array.isArray(r.data) ? r.data[0] : r.data) as { dek?: string; dek_id?: string } | null;
+    if (!row?.dek || !row.dek_id) throw new Error('Baza nie zwróciła klucza notatek.');
+    return { dek: row.dek, dekId: row.dek_id };
   }
 
   async program(): Promise<ProgramTopic[]> {

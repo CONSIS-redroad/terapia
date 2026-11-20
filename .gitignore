@@ -11,3 +11,6 @@ storage/
 
 # prywatne paczki (tresci cudze, dane grupy) — NIGDY do publicznego repo
 prywatne/
+
+# Python
+__pycache__/

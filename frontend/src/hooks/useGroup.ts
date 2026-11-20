@@ -1,7 +1,7 @@
 // PATH: src/hooks/useGroup.ts | REQ-ID: TERAPIA-HOOK-01
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { groupData } from '../services/groupData';
-import { STALE_MSG, isPlainNote, vaultCheckFresh, vaultGeneration, vaultInit, vaultNotice, vaultOpen, vaultSeal, vaultState, vaultSubscribe } from '../services/noteVault';
+import { STALE_MSG, isPlainNote, vaultInit, vaultNotice, vaultOpen, vaultRefresh, vaultSeal, vaultState, vaultSubscribe } from '../services/noteVault';
 import { notatekGen } from '../services/noteMigration';
 import { clipUnits } from '../services/noteCrypto';
 import type { Announcement, Attachment, Group, Homework, Material, Meeting, MeetingNote, Member, MembershipStatus, Message, ProgramTopic } from '../types/group';
@@ -21,8 +21,8 @@ export interface GroupState {
   /** Moje prywatne notatki do zajęć (klucz = id zajęć). */
   myNotes: Record<string, MeetingNote>;
   /** Odczyt notatek: ok · unavailable (baza bez 0009 — sekcja ukryta) · error (odczyt padł — edycja ZABLOKOWANA, żeby nie nadpisać starej)
-   *  · locked (D042: notatki zaszyfrowane, PIN nieustawiony / nieodblokowany / jeszcze odszyfrowuję — sekcja pokazuje PIN). */
-  notesStatus: 'ok' | 'unavailable' | 'error' | 'locked';
+   *  · pending (D043: klucz notatek się wczytuje / nie dał się pobrać / trwa szyfrowanie starych notatek — sekcja pokazuje stan). */
+  notesStatus: 'ok' | 'unavailable' | 'error' | 'pending';
   /** Oficjalny program cyklu. */
   program: ProgramTopic[];
   /** Odczyt programu padł — admin nie może go edytować (zapis z pustej listy skasowałby tematy). */
@@ -36,35 +36,49 @@ const EMPTY: GroupState = {
   loading: true, group: null, members: [], meetings: [], materials: [], announcements: [], messages: [], homework: [], hwDone: {}, usage: null, myNotes: {}, notesStatus: 'ok', program: [], programError: false,
 };
 
-/** Hook stanu sejfu notatek (ekrany: NoteLock). */
+/** Hook stanu sejfu notatek (ekrany: MyNoteSection, NoteNotice). */
 export function useNoteVault() {
   return useSyncExternalStore(vaultSubscribe, vaultState, vaultState);
 }
 
+/** Złącz dwa odczyty notatek: dla każdych zajęć bierz wersję z późniejszym `updatedAt` (żadna nie znika z `base`). */
+function newerOf(base: Record<string, MeetingNote>, other: Record<string, MeetingNote> | null | 'error'): Record<string, MeetingNote> {
+  if (!other || other === 'error') return base;
+  const out = { ...base };
+  for (const [id, n] of Object.entries(other)) {
+    const cur = out[id];
+    if (!cur || Date.parse(n.updatedAt ?? '') > Date.parse(cur.updatedAt ?? '')) out[id] = n;
+  }
+  return out;
+}
+
 export function useGroup() {
   const [state, setState] = useState<GroupState>(EMPTY);
-  // D042: notatki z bazy w postaci ZAPISANEJ (szyfrogram albo stara jawna); do ekranu idą odszyfrowane tylko przy odblokowanym sejfie
+  // D043: notatki z bazy w postaci ZAPISANEJ (szyfrogram albo stara jawna); do ekranu idą odszyfrowane, gdy klucz jest w pamięci
   const rawNotes = useRef<Record<string, MeetingNote> | null | 'error'>({});
   const migratedGen = useRef(-1);
+  const staleCheckedGen = useRef(-1);
   const vault = useNoteVault();
-  /** Surowe notatki → to, co widzi ekran (wg stanu sejfu). Odczyt padł → error; sejf niegotowy → locked (nic jawnego). */
+  /** Surowe notatki → to, co widzi ekran (wg stanu sejfu). Odczyt padł → error; klucz niegotowy → pending (nic jawnego). */
   const viewNotes = useCallback(async (raw: Record<string, MeetingNote> | null | 'error'): Promise<NotesLoad> => {
     rawNotes.current = raw;
     if (raw === 'error') return { myNotes: {}, notesStatus: 'error' };
     if (raw === null) return { myNotes: {}, notesStatus: 'unavailable' };
-    const v = vaultState().status;
-    if (v === 'error') return { myNotes: {}, notesStatus: 'error' };
-    if (v === 'unlocked' || v === 'unavailable') {
-      // świeżo odblokowane, a migracja jeszcze nie przeszła — nie pokazuj edytora (żeby nie pisać na wersji sprzed migracji)
-      if (v === 'unlocked' && migratedGen.current !== vaultGeneration()) return { myNotes: {}, notesStatus: 'locked' };
+    const v = vaultState();
+    if (v.status === 'ready' || v.status === 'unavailable') {
+      // klucz świeżo w pamięci, a stare jawne notatki jeszcze się szyfrują — nie pokazuj edytora (żeby nie pisać na wersji sprzed migracji)
+      if (v.status === 'ready' && migratedGen.current !== v.gen) return { myNotes: {}, notesStatus: 'pending' };
       const open = await vaultOpen(raw);
-      // nieczytelna notatka przy odblokowanym sejfie: najpierw sprawdź, czy NASZ klucz jest aktualny (O2 — inne urządzenie
-      // zrobiło „Nie pamiętam PIN-u”). Nieaktualny → blokada, a NIE przycisk „Usuń” przy cudzych-dla-nas, ważnych notatkach.
-      if (v === 'unlocked' && Object.values(open).some(n => n.unreadable) && !(await vaultCheckFresh()))
-        return { myNotes: {}, notesStatus: 'locked' };
+      // nieczytelna notatka: najpierw sprawdź, czy NASZ klucz jest aktualny (O2 — klucz wymieniono w bazie). Zmienił się →
+      // nowy gen, efekt niżej przeliczy widok nowym kluczem; „Usuń tę notatkę” tylko przy naprawdę nieczytelnych.
+      // Raz na klucz (nie przy każdym zdarzeniu czatu, które przelicza widok).
+      if (v.status === 'ready' && staleCheckedGen.current !== v.gen && Object.values(open).some(n => n.unreadable)) {
+        staleCheckedGen.current = v.gen;
+        if (await vaultRefresh()) return { myNotes: {}, notesStatus: 'pending' };
+      }
       return { myNotes: open, notesStatus: 'ok' };
     }
-    return { myNotes: {}, notesStatus: 'locked' };
+    return { myNotes: {}, notesStatus: 'pending' };
   }, []);
   // Lista członków niesie miniatury zdjęć (do 40 KB/osobę, 0011) — przy zdarzeniach czatu (każda wiadomość, reakcja)
   // NIE pobieramy jej od nowa, tylko gdy minęła minuta; pełne wczytanie (start, zmiany admina) zawsze odświeża.
@@ -93,17 +107,19 @@ export function useGroup() {
   }, [loadMembers, viewNotes]);
 
   useEffect(() => { void load(); }, [load]);
-  // sejf notatek: rekord klucza zalogowanej osoby (w Supabase uid jest ustawiony, zanim ekrany się pokażą)
+  // sejf notatek: klucz zalogowanej osoby z bazy (w Supabase uid jest ustawiony, zanim ekrany się pokażą)
   useEffect(() => { void vaultInit(); }, []);
-  // Zmiana stanu sejfu → przelicz widok notatek. Po odblokowaniu: ENCRYPT-ON-UNLOCK — stare jawne notatki szyfrujemy
-  // i zapisujemy (kontrola odszyfrowania przed zapisem; błąd jednej nie zatrzymuje reszty i niczego nie kasuje).
+  // Zmiana stanu sejfu → przelicz widok notatek. Przy NOWYM kluczu (pierwsze wczytanie, wymiana): stare jawne notatki
+  // szyfrujemy i zapisujemy (kontrola odszyfrowania przed zapisem; błąd jednej nie zatrzymuje reszty i niczego nie kasuje).
   useEffect(() => {
     let alive = true;
     void (async () => {
-      if (vault.status === 'unlocked' && migratedGen.current !== vaultGeneration()) {
-        const gen = vaultGeneration();
+      if (vault.status === 'ready' && migratedGen.current !== vault.gen) {
+        const gen = vault.gen;
+        const still = () => vaultState().status === 'ready' && vaultState().gen === gen;
         let raw: Record<string, MeetingNote> | null = null;
         try { raw = await groupData.myNotes(); } catch { /* odczyt padł — niżej stan error */ }
+        let stale = false;
         if (raw) {
           const failed: string[] = [];
           for (const n of Object.values(raw).filter(isPlainNote)) {
@@ -118,16 +134,21 @@ export function useGroup() {
               if (done) raw[n.meetingId] = done;
               else { const fresh = await groupData.myNotes(); if (fresh) raw = fresh; }
             } catch (e) {
-              // R3-3: przerwane blokadą (klucza już nie ma) to nie błąd — dokończymy przy następnym odblokowaniu
-              if (vaultState().status !== 'unlocked' || vaultGeneration() !== gen) break;
-              // zostaje jawna — spróbujemy przy następnym odblokowaniu; NIE po cichu (R2-1). Log BEZ treści notatki.
+              const m = e instanceof Error ? e.message : String(e);
+              // klucz zmienił się w trakcie (wylogowanie, wymiana) — to nie błąd notatki; dokończymy z nowym kluczem
+              if (!still()) break;
+              if (/KEY_STALE/.test(m)) { stale = true; break; }
+              // zostaje jawna — spróbujemy przy następnym wejściu; NIE po cichu (R2-1). Log BEZ treści notatki.
               failed.push(n.meetingId);
-              console.warn('[notatki] migracja do szyfrogramu nieudana', { zajecia: n.meetingId, blad: (e instanceof Error ? e.message : String(e)).slice(0, 80) });
+              console.warn('[notatki] migracja do szyfrogramu nieudana', { zajecia: n.meetingId, blad: m.slice(0, 80) });
             }
           }
-          if (failed.length && vaultState().status === 'unlocked') vaultNotice(`Nie udało się zaszyfrować ${failed.length} ${notatekGen(failed.length)} — zostają jak były; spróbujemy przy następnym odblokowaniu.`);
+          if (failed.length && still()) vaultNotice(`Nie udało się zaszyfrować ${failed.length} ${notatekGen(failed.length)} — zostają jak były; spróbujemy przy następnym wejściu.`);
         }
-        if (vaultGeneration() === gen) migratedGen.current = gen;
+        if (stale) { await vaultRefresh(); return; }          // nowy klucz → nowy gen → ten efekt ruszy jeszcze raz
+        if (still()) migratedGen.current = gen;
+        // zapis z edytora mógł dojść PO naszym odczycie (np. ponowiony po KEY_STALE) — nowsza wersja wygrywa
+        if (raw) raw = newerOf(raw, rawNotes.current);
         const view = await viewNotes(raw ?? 'error');
         if (alive) setState(s => ({ ...s, ...view }));
         return;
@@ -136,7 +157,7 @@ export function useGroup() {
       if (alive) setState(s => (s.loading ? s : { ...s, ...view }));
     })();
     return () => { alive = false; };
-  }, [vault.status, viewNotes]);
+  }, [vault.status, vault.gen, viewNotes]);
   // Supabase: czat na żywo (nowe wiadomości, reakcje, pliki innych osób)
   useEffect(() => groupData.subscribe?.(() => { void load(true); }), [load]);
 
@@ -183,17 +204,22 @@ export function useGroup() {
     // limity i „pusta = błąd” liczone na JAWNYM tekście (szyfrogram jest dłuższy i nigdy pusty)
     const t = clipUnits(title.trim(), 200); const n = clipUnits(note, 20000); // po pełnych znakach (emoji)
     if (!t && !n.trim()) throw new Error('Pusta notatka — nic nie zapisano (usuwanie tylko przyciskiem).');
-    const sealed = await vaultSeal(meetingId, t, n);   // zablokowane → błąd; NIGDY nie wyślemy jawnie do zaszyfrowanej bazy
+    const once = async () => {
+      const sealed = await vaultSeal(meetingId, t, n);   // brak klucza → błąd; NIGDY nie wyślemy jawnie do zaszyfrowanej bazy
+      return groupData.saveMyNote(meetingId, sealed.title, sealed.note, sealed.dekId);
+    };
+    const isStale = (e: unknown) => /KEY_STALE/.test(e instanceof Error ? e.message : String(e));
     let saved: MeetingNote;
     try {
-      saved = await groupData.saveMyNote(meetingId, sealed.title, sealed.note, sealed.dekId);
+      saved = await once();
     } catch (e) {
-      // baza odrzuciła nieaktualny klucz (O2): tekst zostaje w edytorze, komunikat mówi, co zrobić
-      if (/KEY_STALE/.test(e instanceof Error ? e.message : String(e))) throw new Error(`${STALE_MSG} Skopiuj najpierw wpisany tekst.`);
-      throw e;
+      // O2: baza odrzuciła nieaktualny klucz (wymieniono go) → pobierz aktualny i zapisz jeszcze raz tym samym tekstem
+      if (!isStale(e)) throw e;
+      if (!(await vaultRefresh())) throw new Error(STALE_MSG);
+      try { saved = await once(); } catch (e2) { throw isStale(e2) ? new Error(STALE_MSG) : e2; }
     }
     if (rawNotes.current && rawNotes.current !== 'error') rawNotes.current = { ...rawNotes.current, [meetingId]: saved };
-    const open = vaultState().status === 'unlocked' || vaultState().status === 'unavailable';
+    const open = vaultState().status === 'ready' || vaultState().status === 'unavailable';
     if (open) setState(s => ({ ...s, myNotes: { ...s.myNotes, [meetingId]: { ...saved, title: t, note: n } } }));
   };
   /** Świadome usunięcie mojej notatki (przycisk z potwierdzeniem w karcie) — autozapis nigdy nie kasuje. */

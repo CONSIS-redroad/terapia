@@ -8,16 +8,17 @@
 //  • zapis: chwilę po pisaniu, przy wyjściu z pola, przyciskiem, przy zmianie zajęć (odmontowanie), przy pagehide i ukryciu karty;
 //  • autozapis NIGDY nie kasuje — puste pola nie są wysyłane; usunięcie tylko przyciskiem „Usuń moją notatkę” z potwierdzeniem;
 //  • gdy odczyt notatek się nie udał (loadError) — edycja zablokowana, żeby nie nadpisać istniejącej notatki pustą.
-// Szyfrowanie (D042, 0.16): przy zablokowanych notatkach zamiast edytora jest NoteLock (PIN). Edytor montuje się dopiero
-// na ODSZYFROWANEJ treści (stan „Zapisano” liczony na jawnym tekście); szyfruje useGroup.saveMyNote, nie ten ekran.
-// O4 (adwersarz 20.11): cała pętla zapisów to JEDNA obietnica zgłaszana do sejfu (vaultTrack) — blokada czeka na nią
+// Szyfrowanie (D043, 0.16, bez PIN-u): dopóki klucza notatek nie ma w pamięci (wczytuje się / sieć) albo stare notatki się
+// szyfrują — zamiast edytora jest NoteKeyStatus. Edytor montuje się dopiero na ODSZYFROWANEJ treści (stan „Zapisano” liczony
+// na jawnym tekście); szyfruje useGroup.saveMyNote, nie ten ekran.
+// O4 (adwersarz 20.11): cała pętla zapisów to JEDNA obietnica zgłaszana do sejfu (vaultTrack) — wylogowanie czeka na nią
 // z kluczem; „zapisz teraz” zarejestrowane w sejfie (vaultRegisterFlusher). Błąd zapisu po odmontowaniu → trwały komunikat.
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, Lock, NotebookPen, Save, Trash2, X } from 'lucide-react';
 import type { MeetingNote } from '../types/group';
-import { NoteLock, NoteLockBar } from './NoteLock';
+import { NoteKeyStatus } from './NoteNotice';
 import { useNoteVault } from '../hooks/useGroup';
-import { vaultIsDraining, vaultOwner, vaultRegisterFlusher, vaultSavedOk, vaultState, vaultTrack, vaultUnsaved } from '../services/noteVault';
+import { vaultCanSeal, vaultOwner, vaultRegisterFlusher, vaultSavedOk, vaultTrack, vaultUnsaved } from '../services/noteVault';
 
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'empty' | 'deleted';
 type Snap = { title: string; text: string };
@@ -29,8 +30,8 @@ interface Props {
   onDelete: (meetingId: string) => Promise<void>;
   /** Odczyt notatek padł (sieć / uprawnienia) — nie wiemy, co jest w bazie, więc nie pozwalamy pisać. */
   loadError?: boolean;
-  /** D042: notatki zaszyfrowane i jeszcze nieodblokowane (albo PIN nieustawiony) — pokaż PIN zamiast edytora. */
-  locked?: boolean;
+  /** D043: klucz notatek jeszcze nie w pamięci / nie dał się pobrać / trwa szyfrowanie starych — pokaż stan zamiast edytora. */
+  pending?: boolean;
 }
 
 const Header: React.FC<{ encrypted: boolean }> = ({ encrypted }) => (
@@ -42,16 +43,16 @@ const Header: React.FC<{ encrypted: boolean }> = ({ encrypted }) => (
   </div>
 );
 
-/** Sekcja notatek: PIN (zablokowane) albo edytor (odszyfrowane). Edytor dostaje `key`, więc startuje od świeżej treści. */
+/** Sekcja notatek: stan klucza (wczytuje się / błąd) albo edytor (odszyfrowane). Edytor dostaje `key` — startuje od świeżej treści. */
 export const MyNoteSection: React.FC<Props> = (p) => {
   const v = useNoteVault();
-  if (p.locked) return (
+  if (p.pending) return (
     <section className="mt-4" aria-label="Moje notatki">
       <Header encrypted />
-      <NoteLock />
+      <NoteKeyStatus />
     </section>
   );
-  return <NoteEditor key={p.meetingId} {...p} encrypted={v.status === 'unlocked'} />;
+  return <NoteEditor key={p.meetingId} {...p} encrypted={v.status === 'ready'} />;
 };
 
 const AUTOSAVE_MS = 1200;
@@ -84,11 +85,10 @@ const NoteEditor: React.FC<Props & { encrypted: boolean }> = ({ meetingId, note,
     if (loopRef.current) return loopRef.current; // po powrocie bieżącego zapisu pętla sama sprawdzi różnicę
     if (same(curRef.current, savedRef.current)) { set(isEmpty(savedRef.current) ? 'idle' : 'saved'); return Promise.resolve(true); }
     if (isEmpty(curRef.current)) { set('empty'); return Promise.resolve(true); } // autozapis NIGDY nie kasuje
-    const vs = vaultState();
-    // R2-2: w trakcie blokady wolno DOSŁAĆ to, co wpisano przed blokadą (edytor już zniknął); po blokadzie — nie,
-    // wtedy niezapisany tekst idzie do pamięci karty (R2-3), żeby dało się go skopiować
-    if (vs.status !== 'unlocked' && vs.status !== 'unavailable' && !vaultIsDraining()) {
-      vaultUnsaved(unsavedNow(), 'notatki zablokowano');
+    // klucza nie ma (wylogowano / zmiana osoby / wczytuje się) — niczego nie wyślemy jawnie; tekst idzie do pamięci
+    // karty (R2-3), żeby dało się go skopiować (R4-1: tylko właścicielowi)
+    if (!vaultCanSeal()) {
+      vaultUnsaved(unsavedNow(), 'klucz notatek niedostępny');
       return Promise.resolve(false);
     }
     const loop = (async (): Promise<boolean> => {
@@ -105,8 +105,8 @@ const NoteEditor: React.FC<Props & { encrypted: boolean }> = ({ meetingId, note,
           const m = e instanceof Error ? e.message : String(e);
           set('error');
           if (mounted.current) setErr(m);
-          // edytora nie widać (zablokowano / zmiana zajęć) — komunikat globalny z tekstem do skopiowania (R2-3)
-          if (!mounted.current || vaultState().status !== 'unlocked') vaultUnsaved(unsavedNow(), m);
+          // edytora nie widać (zmiana zajęć / wylogowanie) — komunikat globalny z tekstem do skopiowania (R2-3)
+          if (!mounted.current || !vaultCanSeal()) vaultUnsaved(unsavedNow(), m);
           return false;
         }
         if (same(curRef.current, savedRef.current)) vaultSavedOk(meetingId);
@@ -144,7 +144,7 @@ const NoteEditor: React.FC<Props & { encrypted: boolean }> = ({ meetingId, note,
       onHide(); // bieżący ≠ zapisany → zapis (także gdy inny zapis jeszcze w locie — pętla flush go dośle)
     };
   }, [meetingId]);
-  // blokada sejfu najpierw prosi edytor o zapis niezapisanych zmian (O4)
+  // wylogowanie najpierw prosi edytor o zapis niezapisanych zmian (O4)
   useEffect(() => vaultRegisterFlusher(() => { void flushRef.current(); }), []);
 
   const doDelete = async () => {
@@ -230,9 +230,8 @@ const NoteEditor: React.FC<Props & { encrypted: boolean }> = ({ meetingId, note,
             </span>
           </div>
           <p className="text-sm text-mut">{encrypted
-            ? 'Zapisuje się samo chwilę po pisaniu. Szyfrowane Twoim PIN-em, zanim trafią do bazy — prowadząca i administrator widzą tylko szyfrogram.'
+            ? 'Zapisuje się samo chwilę po pisaniu. Szyfrowane w Twoim telefonie/komputerze, zanim trafią do bazy — w aplikacji widzisz je tylko Ty, a w bazie leży szyfrogram.'
             : 'Zapisuje się samo chwilę po pisaniu. Widzisz tylko Ty — w aplikacji nie widzą ich inni uczestnicy ani prowadząca.'}</p>
-          {encrypted && <NoteLockBar />}
           {hasSaved && deleteUi('Usuń moją notatkę')}
         </div>
       )}

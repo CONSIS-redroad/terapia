@@ -13,21 +13,19 @@ Sprawdza:
   8. puste pola NIE kasują (po przeładowaniu notatka jest), „Usuń moją notatkę” → „Tak, usuń” kasuje;
   9. błąd odczytu notatek ('terapia_test_notes_fail') → komunikat, edycja zablokowana;
  10. przyciski „zajęcia dd.mm” w programie ≥ 44 px, nagłówek „(21 tematów)”;
- 11. SZYFROWANIE (D042, 0.16): PIN do notatek (ustawienie / odblokowanie po przeładowaniu), w localStorage tylko „rr1:…”
-     (zero jawnego tekstu), zły PIN, migracja starych JAWNYCH notatek przy ustawieniu PIN-u, zmiana PIN-u, „Zablokuj”;
- 12. ODTWORZENIA ADWERSARZA 20.11 (każde z parą kontrolną; dwa „urządzenia” = dwie karty jednego kontekstu demo,
-     wspólny localStorage = wspólna „baza”):
-     O1 migracja z migawki NIE nadpisuje nowszej treści z drugiego urządzenia (zapis warunkowy);
-     O2 po „Nie pamiętam PIN-u” na A: B nie otwiera się starym PIN-em, B z kluczem w pamięci nie zapisze (KEY_STALE,
-        tekst zostaje), nieczytelna notatka ma „Usuń tę notatkę”;
-     O3 po zmianie PIN-u na A: B (otwarte wcześniej) przyjmuje NOWY PIN;
-     O4 „Zablokuj” w trakcie wolnego zapisu z dopiskiem — dopisek zapisany; zapis, który padł → trwały komunikat;
- 13. RUNDA 2 adwersarza: R2-1 długa (20 000 zn., polskie znaki) jawna notatka szyfruje się (warunek migracji bez treści
-     w URL — demo udaje limit bramki); kontrola: migracja, która pada, daje komunikat „Nie udało się zaszyfrować N notatek”;
-     R2-2 po „Zablokuj” edytor znika < 1 s, „Blokuję… dokańczam zapis”; R2-3 zapis dłuższy niż czeka blokada →
-     „Pokaż niezapisany tekst” z dopiskiem (kontrola: krótszy zapis — dopisek w bazie);
- 14. RUNDA 3: R3-1 po blokadzie NIE da się pokazać jawnego niezapisanego tekstu bez PIN-u (brak przycisku, tekstu nie ma
-     na stronie); kontrola: po odblokowaniu PIN-em przycisk wraca i tekst jest do skopiowania.
+ 11. SZYFROWANIE BEZ PIN-U (D043, 0.16): uczestnik niczego nie wpisuje (zero pól hasła na stronie), stare JAWNE notatki
+     szyfrują się przy pierwszym wczytaniu, w localStorage tylko „rr1:…” (zero jawnego tekstu), po przeładowaniu edytor
+     od razu z treścią;
+ 12. ODTWORZENIA ADWERSARZA (każde z parą kontrolną; dwa „urządzenia” = dwie karty jednego kontekstu demo, wspólny
+     localStorage = wspólna „baza”, opóźnienia per karta w sessionStorage):
+     O1  migracja z migawki NIE nadpisuje nowszej treści z drugiego urządzenia (zapis warunkowy po updated_at);
+     O2  klucz wymieniony w bazie, karta ze starym kluczem zapisuje → KEY_STALE → sama pobiera nowy i zapisuje (kontrola:
+         świeża karta czyta tekst); nieczytelna notatka ma „Usuń tę notatkę” (kontrola: po usunięciu edytor wraca);
+     KEY klucza nie da się pobrać → komunikat + „Spróbuj ponownie”, edycja wyłączona (kontrola: po ponowieniu edytor);
+ 13. RUNDA 2: R2-1 długa (20 000 zn., polskie znaki) jawna notatka szyfruje się (warunek migracji bez treści w URL — demo
+     udaje limit bramki); kontrola: migracja, która pada, daje komunikat „Nie udało się zaszyfrować N notatek”;
+     R2-3 zapis padł po zmianie zajęć (edytor odmontowany) → trwały komunikat + „Pokaż niezapisany tekst” (kontrola:
+     tekst nie trafił jawnie do localStorage).
 
 Użycie: python tests/flow_notatki.py --url http://127.0.0.1:8156/dist/ --out <katalog> [--only-race]
 Kod wyjścia: 0 = OK, 1 = błędy (lista w raporcie).
@@ -62,37 +60,22 @@ def _ctx(br, extra_js: str = ''):
     return ctx, pg, errs
 
 
-PIN = 'zielony kubek'
 NOTES_READY = """() => { const s = document.querySelector('section[aria-label="Moje notatki"]');
-    return !!s && !s.querySelector('input[name^="note-pin"]') && !/Odszyfrowuję|Sprawdzam/.test(s.textContent); }"""
+    return !!s && !/Wczytuję notatki|Szyfruję i otwieram/.test(s.textContent); }"""
+WAIT_GONE = NOTES_READY
 
 
-def _unlock(pg, pin: str = PIN):
-    """D042: ustaw PIN (pierwszy raz) albo odblokuj notatki; nic nie rób, gdy edytor już jest / odczyt padł."""
-    sec = pg.locator('section[aria-label="Moje notatki"]').first
-    pg.wait_for_function("""() => !/Sprawdzam/.test(document.querySelector('section[aria-label="Moje notatki"]')?.textContent || '')""", timeout=10000)
-    setup = sec.get_by_role('button', name='Ustaw PIN i zaszyfruj notatki', exact=True)
-    unlock = sec.get_by_role('button', name='Odblokuj notatki', exact=True)
-    if setup.count():
-        sec.locator('input[name="note-pin-new"]').fill(pin)
-        sec.locator('input[name="note-pin-new2"]').fill(pin)
-        sec.locator('input[type="checkbox"]').first.check()
-        _tap(setup)
-    elif unlock.count():
-        sec.locator('input[name="note-pin"]').fill(pin)
-        _tap(unlock)
-    else:
-        return sec
-    pg.wait_for_function(NOTES_READY, timeout=15000)
-    return sec
+def _ready(pg, timeout=15000):
+    """D043: poczekaj, aż klucz notatek się wczyta (bez żadnego wpisywania) i sekcja pokaże edytor / komunikat."""
+    pg.wait_for_function(NOTES_READY, timeout=timeout)
+    return pg.locator('section[aria-label="Moje notatki"]').first
 
 
 def _open(pg):
     pg.wait_for_timeout(1500)
     pg.evaluate("document.getElementById('tresc')?.scrollIntoView()")
     pg.wait_for_timeout(400)
-    _unlock(pg)
-    return pg.locator('section[aria-label="Moje notatki"]').first
+    return _ready(pg)
 
 
 def _local(pg):
@@ -106,35 +89,29 @@ def _goto_notes(pg):
     return pg.locator('section[aria-label="Moje notatki"]').first
 
 
+def _no_password_inputs(pg):
+    """Ile pól hasła / PIN-u jest na stronie (ma być 0)."""
+    return pg.locator('input[type="password"], input[name^="note-pin"]').count()
+
+
 def crypto_flow(br, a, fails):
-    """D042: migracja starych jawnych notatek, brak jawnego tekstu w pamięci, zły PIN, zmiana PIN-u, blokada."""
+    """D043: bez PIN-u — migracja starych jawnych notatek przy pierwszym wczytaniu, brak jawnego tekstu w pamięci,
+    po przeładowaniu edytor od razu (bez żadnego pola do wpisania)."""
     r: dict = {}
     old_t, old_n = 'Stary tytuł jawny', 'Stara notatka sprzed szyfrowania — ma przetrwać.'
     ctx, pg, errs = _ctx(br)
     pg.goto(a.url, wait_until='load')
     pg.wait_for_timeout(1000)
-    # stara wersja (0.15) zostawiła JAWNE notatki (do każdych zajęć demo, żeby karta na pewno jakąś pokazała)
+    # stara wersja (0.15) zostawiła JAWNE notatki (do każdych zajęć demo, żeby karta na pewno jakąś pokazała); klucza brak
     pg.evaluate("""([t, n]) => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1') || '{"extraMessages":[],"memberStatus":{}}');
         s.myNotes = {}; for (let i = 1; i <= 30; i++) { const id = 'sp-' + i; s.myNotes[id] = { meetingId: id, title: t, note: n, updatedAt: new Date().toISOString() }; }
-        delete s.noteKey; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); }""", [old_t, old_n])
+        delete s.noteDek; delete s.noteKey; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); }""", [old_t, old_n])
     pg.reload(wait_until='load')
     sec = _goto_notes(pg)
-    pg.wait_for_function("""() => !/Sprawdzam/.test(document.querySelector('section[aria-label="Moje notatki"]')?.textContent || '')""", timeout=10000)
-    r['przed_pinem_formularz'] = sec.get_by_role('button', name='Ustaw PIN i zaszyfruj notatki', exact=True).count() == 1
-    if not r['przed_pinem_formularz']:
-        fails.append('szyfrowanie: brak formularza „Ustaw PIN”')
-    # krótki PIN odrzucony
-    sec.locator('input[name="note-pin-new"]').fill('12345')
-    sec.locator('input[name="note-pin-new2"]').fill('12345')
-    sec.locator('input[type="checkbox"]').first.check()
-    _tap(sec.get_by_role('button', name='Ustaw PIN i zaszyfruj notatki', exact=True))
-    pg.wait_for_timeout(500)
-    r['krotki_pin_komunikat'] = sec.get_by_role('alert').inner_text() if sec.get_by_role('alert').count() else ''
-    if 'co najmniej 6' not in r['krotki_pin_komunikat']:
-        fails.append(f"szyfrowanie: krótki PIN bez komunikatu ({r['krotki_pin_komunikat']!r})")
-    sec.scroll_into_view_if_needed()
-    pg.screenshot(path=os.path.join(a.out, 'light_8_ustaw_pin.png'))
-    _unlock(pg)
+    _ready(pg, 30000)
+    r['pola_hasla_na_stronie'] = _no_password_inputs(pg)
+    if r['pola_hasla_na_stronie']:
+        fails.append(f"szyfrowanie: na stronie są pola PIN/hasła ({r['pola_hasla_na_stronie']})")
     t, n = _vals(sec)
     r['po_migracji_w_edytorze'] = {'tytul': t, 'notatka': n}
     if (t, n) != (old_t, old_n):
@@ -143,48 +120,22 @@ def crypto_flow(br, a, fails):
     raw = _local(pg)
     r['localStorage_bez_jawnego'] = old_n not in raw and old_t not in raw
     r['localStorage_rr1_liczba'] = raw.count('rr1:')
-    if not r['localStorage_bez_jawnego'] or r['localStorage_rr1_liczba'] < 2:
-        fails.append(f"szyfrowanie: w localStorage dalej jawna treść albo brak szyfrogramu (rr1: x{r['localStorage_rr1_liczba']})")
+    if not r['localStorage_bez_jawnego'] or r['localStorage_rr1_liczba'] < 60:
+        fails.append(f"szyfrowanie: w localStorage dalej jawna treść albo za mało szyfrogramów (rr1: x{r['localStorage_rr1_liczba']})")
+    r['session_storage_pusty_klucz'] = pg.evaluate("Object.keys(sessionStorage).filter(k => /key|dek|klucz/i.test(k)).length") == 0
     r['napis_zaszyfrowane'] = 'zaszyfrowane' in sec.inner_text()
+    if not r['napis_zaszyfrowane']:
+        fails.append('szyfrowanie: brak napisu „zaszyfrowane”')
     sec.scroll_into_view_if_needed()
-    pg.screenshot(path=os.path.join(a.out, 'light_9_odblokowane.png'))
-    # przeładowanie → zablokowane; zły PIN; dobry PIN
+    pg.screenshot(path=os.path.join(a.out, 'light_8_zaszyfrowane_bez_pinu.png'))
+    # przeładowanie → od razu edytor z treścią (nic do wpisania)
     pg.reload(wait_until='load')
     sec = _goto_notes(pg)
-    pg.wait_for_function("""() => !/Sprawdzam/.test(document.querySelector('section[aria-label="Moje notatki"]')?.textContent || '')""", timeout=10000)
-    r['po_przeladowaniu_zablokowane'] = sec.get_by_role('button', name='Odblokuj notatki', exact=True).count() == 1 and old_n not in sec.inner_text()
-    if not r['po_przeladowaniu_zablokowane']:
-        fails.append('szyfrowanie: po przeładowaniu notatki nie są zablokowane')
-    sec.locator('input[name="note-pin"]').fill('zly pin 000')
-    _tap(sec.get_by_role('button', name='Odblokuj notatki', exact=True))
-    sec.get_by_role('alert').filter(has_text='Zły PIN').wait_for(timeout=8000)
-    r['zly_pin_odrzucony'] = True
-    sec.scroll_into_view_if_needed()
-    pg.screenshot(path=os.path.join(a.out, 'light_10_zly_pin.png'))
-    _unlock(pg)
-    r['po_odblokowaniu'] = _vals(sec)
-    # zmiana PIN-u
-    _tap(sec.get_by_role('button', name='Zmień PIN', exact=True))
-    sec.locator('input[name="note-pin-old"]').fill(PIN)
-    sec.locator('form input[name="note-pin-new"]').fill('nowy pin 456')
-    sec.locator('form input[name="note-pin-new2"]').fill('nowy pin 456')
-    _tap(sec.locator('form').get_by_role('button', name='Zmień PIN', exact=True))
-    sec.get_by_role('status').filter(has_text='PIN zmieniony').wait_for(timeout=8000)
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
-    pg.wait_for_timeout(300)
-    r['zablokuj_dziala'] = sec.get_by_role('button', name='Odblokuj notatki', exact=True).count() == 1
-    if not r['zablokuj_dziala']:
-        fails.append('szyfrowanie: „Zablokuj notatki” nie zablokował')
-    sec.locator('input[name="note-pin"]').fill(PIN)
-    _tap(sec.get_by_role('button', name='Odblokuj notatki', exact=True))
-    sec.get_by_role('alert').filter(has_text='Zły PIN').wait_for(timeout=8000)
-    r['stary_pin_odrzucony'] = True
-    sec.locator('input[name="note-pin"]').fill('nowy pin 456')
-    _tap(sec.get_by_role('button', name='Odblokuj notatki', exact=True))
-    pg.wait_for_function(NOTES_READY, timeout=15000)
-    r['nowym_pinem'] = list(_vals(sec))
-    if tuple(r['nowym_pinem']) != (old_t, old_n):
-        fails.append(f"szyfrowanie: po zmianie PIN-u inna treść ({r['nowym_pinem']!r})")
+    _ready(pg)
+    r['po_przeladowaniu'] = list(_vals(sec))
+    r['po_przeladowaniu_pola_hasla'] = _no_password_inputs(pg)
+    if tuple(r['po_przeladowaniu']) != (old_t, old_n) or r['po_przeladowaniu_pola_hasla']:
+        fails.append(f"szyfrowanie: po przeładowaniu {r['po_przeladowaniu']!r}, pola hasła {r['po_przeladowaniu_pola_hasla']}")
     sw, cw = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]')
     r['szerokosc_390'] = [sw, cw]
     if sw != cw:
@@ -321,10 +272,9 @@ def load_error(br, a, fails):
     return r
 
 
-WAIT_GONE = """() => !/Sprawdzam/.test(document.querySelector('section[aria-label="Moje notatki"]')?.textContent || '')"""
 RESET_JS = """() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1') || '{"extraMessages":[],"memberStatus":{}}');
-    delete s.noteKey; s.myNotes = {}; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s));
-    localStorage.removeItem('terapia_test_save_delay'); localStorage.removeItem('terapia_test_save_fail'); }"""
+    delete s.noteDek; delete s.noteKey; s.myNotes = {}; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s));
+    for (const k of ['terapia_test_save_delay', 'terapia_test_save_fail', 'terapia_test_key_fail', 'terapia_test_key_delay']) localStorage.removeItem(k); }"""
 
 
 def _page(ctx, url):
@@ -332,27 +282,8 @@ def _page(ctx, url):
     pg = ctx.new_page()
     pg.goto(url, wait_until='load')
     sec = _goto_notes(pg)
-    pg.wait_for_function(WAIT_GONE, timeout=10000)
+    _ready(pg, 60000)
     return pg, sec
-
-
-def _try_unlock(pg, sec, pin):
-    """'OTWARTE' albo 'ALERT: <komunikat>'."""
-    sec.locator('input[name="note-pin"]').fill(pin)
-    _tap(sec.get_by_role('button', name='Odblokuj notatki', exact=True))
-    try:
-        pg.wait_for_function(NOTES_READY, timeout=8000)
-        return 'OTWARTE'
-    except Exception:
-        al = sec.get_by_role('alert')
-        return 'ALERT: ' + (al.last.inner_text() if al.count() else '?')
-
-
-def _setup_pin(pg, sec, pin):
-    sec.locator('input[name="note-pin-new"]').fill(pin)
-    sec.locator('input[name="note-pin-new2"]').fill(pin)
-    sec.locator('input[type="checkbox"]').first.check()
-    _tap(sec.get_by_role('button', name='Ustaw PIN i zaszyfruj notatki', exact=True))
 
 
 def _write(pg, sec, title, note):
@@ -363,52 +294,34 @@ def _write(pg, sec, title, note):
     _tap(sec.get_by_role('button', name='Zapisz', exact=True))
 
 
-def _forget_all(pg, sec, new_pin):
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
-    sec.get_by_role('button', name='Nie pamiętam PIN-u', exact=True).wait_for(timeout=8000)
-    _tap(sec.get_by_role('button', name='Nie pamiętam PIN-u', exact=True))
-    sec.get_by_role('group', name='Nie pamiętam PIN-u').locator('input[type="checkbox"]').check()
-    _tap(sec.get_by_role('button', name='Usuń notatki i ustaw nowy PIN', exact=True))
-    sec.locator('input[name="note-pin-new"]').wait_for(timeout=8000)
-    _setup_pin(pg, sec, new_pin)
-    pg.wait_for_function(NOTES_READY, timeout=15000)
-
-
-def o1_migracja_wyscig(br, a, fails, delay=2000, shown='sp-7'):
-    """O1: B ustawia PIN i migruje; A (otwarte wcześniej, wolne łącze) migruje z WŁASNEJ migawki; B w międzyczasie zmienia
-    notatkę, którą A zmigruje jako ostatnią. Ma zostać treść B. Kontrola: pozostałe notatki zmigrowane (0 jawnych w bazie)."""
+def o1_migracja_wyscig(br, a, fails, delay=2500, shown='sp-7'):
+    """O1: A (wolne łącze — opóźnienie tylko w JEJ karcie) zaczyna migrację z migawki; B (szybkie) migruje, a potem zmienia
+    notatkę, którą A zmigruje jako ostatnią. Ma zostać treść B. Kontrola: wszystkie notatki zmigrowane (0 jawnych w bazie)."""
     r: dict = {}
-    pin = 'wspolny pin 1'
     ctx, pgA, errs = _ctx(br)
     pgA.goto(a.url, wait_until='load'); pgA.wait_for_timeout(800)
-    pgA.evaluate("""([shown, d]) => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1') || '{"extraMessages":[],"memberStatus":{}}');
-        delete s.noteKey; s.myNotes = {};
+    pgA.evaluate(RESET_JS)
+    pgA.evaluate("""([shown, d]) => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1'));
+        s.myNotes = {};
         for (const i of [1,2,3,4,5,6,8,9,10]) { const id = 'sp-' + i; if (id !== shown) s.myNotes[id] = { meetingId: id, title: 'stary ' + id, note: 'STARA treść ' + id, updatedAt: new Date().toISOString() }; }
         s.myNotes[shown] = { meetingId: shown, title: 'stary ' + shown, note: 'STARA treść ' + shown, updatedAt: new Date().toISOString() };
-        localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); localStorage.setItem('terapia_test_save_delay', String(d)); }""", [shown, delay])
-    pgA.reload(wait_until='load')
-    secA = _goto_notes(pgA); pgA.wait_for_function(WAIT_GONE, timeout=10000)
-    pgB, secB = _page(ctx, a.url)
-    _setup_pin(pgB, secB, pin)                                   # B: PIN + migracja
-    pgB.wait_for_timeout(3000)
-    _setup_pin(pgA, secA, pin)                                   # A (nieświeże nokey) → KEY_EXISTS → odblokuj → migracja z migawki
-    secA.locator('input[name="note-pin"]').wait_for(timeout=10000)
-    sec_a_alert = secA.get_by_role('alert')
-    r['A_komunikat'] = sec_a_alert.first.inner_text() if sec_a_alert.count() else ''
-    secA.locator('input[name="note-pin"]').fill(pin)
-    _tap(secA.get_by_role('button', name='Odblokuj notatki', exact=True))
-    pgB.wait_for_function(NOTES_READY, timeout=120000)
+        localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); sessionStorage.setItem('terapia_test_save_delay', String(d)); }""", [shown, delay])
+    pgA.reload(wait_until='load')                                # A: migawka 10 jawnych, migracja po 2,5 s na notatkę
+    _goto_notes(pgA)
+    pgA.wait_for_timeout(1500)
+    pgB, secB = _page(ctx, a.url)                                # B: bez opóźnienia — migruje w mig i pokazuje edytor
     r['B_przed_edycja'] = list(_vals(secB))
     if r['B_przed_edycja'] != [f'stary {shown}', f'STARA treść {shown}']:
         fails.append(f"O1: karta pokazuje inne zajęcia niż {shown} ({r['B_przed_edycja']!r}) — scenariusz nie trafia w wyścig")
     secB.locator('textarea').first.fill('NOWA treść wpisana na B po migracji')
     _tap(secB.get_by_role('button', name='Zapisz', exact=True))
-    secB.get_by_role('status').filter(has_text='Zapisano').wait_for(timeout=60000)
-    pgA.wait_for_function(NOTES_READY, timeout=120000)          # A skończyło migrację
-    pgB.wait_for_timeout(delay + 1000)
-    pgA.evaluate("localStorage.removeItem('terapia_test_save_delay')")
+    secB.get_by_role('status').filter(has_text='Zapisano').wait_for(timeout=15000)
+    r['A_jeszcze_migruje_po_zapisie_B'] = not pgA.evaluate(NOTES_READY)
+    if not r['A_jeszcze_migruje_po_zapisie_B']:
+        fails.append('O1: A skończyło migrację przed zapisem B — scenariusz nie trafia w wyścig')
+    _ready(pgA, 120000)                                          # A skończyło migrację (ostatnia: shown, ze starą migawką)
+    pgA.wait_for_timeout(500)
     pgC, secC = _page(ctx, a.url)
-    r['C_odblokowanie'] = _try_unlock(pgC, secC, pin)
     r['C_swieza_karta_widzi'] = list(_vals(secC))
     if r['C_swieza_karta_widzi'] != [f'stary {shown}', 'NOWA treść wpisana na B po migracji']:
         fails.append(f"O1: migracja z migawki nadpisała nowszą treść: {r['C_swieza_karta_widzi']!r}")
@@ -423,161 +336,102 @@ def o1_migracja_wyscig(br, a, fails, delay=2000, shown='sp-7'):
     return r
 
 
-def o23_dwa_urzadzenia(br, a, fails):
-    """O3: zmiana PIN-u na A → B (otwarte wcześniej) przyjmuje NOWY PIN (kontrola: świeża karta odrzuca stary).
-    O2: „Nie pamiętam PIN-u” na A → B nie otwiera się starym PIN-em (kontrola: nowym tak); B z kluczem w pamięci po
-    kolejnym resecie nie zapisze (KEY_STALE, tekst zostaje; kontrola: w bazie nie ma tekstu B); nieczytelna notatka →
-    „Usuń tę notatkę” (kontrola: po usunięciu edytor wraca)."""
+ROTATE_JS = """() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1'));
+    const raw = crypto.getRandomValues(new Uint8Array(32)); let b = ''; raw.forEach(x => b += String.fromCharCode(x));
+    s.noteDek = { dek: btoa(b), dekId: crypto.randomUUID() }; localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); }"""
+
+
+def o2_klucz_wymieniony(br, a, fails):
+    """O2: karta B ma w pamięci stary klucz, w „bazie” klucz wymieniono → zapis B: KEY_STALE → B sama pobiera nowy klucz
+    i zapisuje (status „Zapisano”, tekst został). Kontrola: świeża karta C czyta tekst B; w bazie szyfrogram nowym kluczem.
+    Nieczytelna notatka → „Usuń tę notatkę” (kontrola: po usunięciu edytor wraca)."""
     r: dict = {}
-    P1, P2, P3, P4 = 'pierwszy pin 1', 'drugi pin 22', 'trzeci pin 333', 'czwarty pin 4444'
     ctx, pgA, errs = _ctx(br)
     pgA.goto(a.url, wait_until='load'); pgA.wait_for_timeout(800)
     pgA.evaluate(RESET_JS)
     pgA.reload(wait_until='load')
-    secA = _goto_notes(pgA); pgA.wait_for_function(WAIT_GONE, timeout=10000)
-    _setup_pin(pgA, secA, P1); pgA.wait_for_function(NOTES_READY, timeout=15000)
+    secA = _goto_notes(pgA); _ready(pgA)
     _write(pgA, secA, 'Notatka A', 'Treść A ważna')
     secA.get_by_role('status').filter(has_text='Zapisano').wait_for(timeout=8000)
-    pgB, secB = _page(ctx, a.url)                                # B: zablokowane, rekord klucza (P1) w pamięci
-    # O3
-    _tap(secA.get_by_role('button', name='Zmień PIN', exact=True))
-    secA.locator('input[name="note-pin-old"]').fill(P1)
-    secA.locator('form input[name="note-pin-new"]').fill(P2); secA.locator('form input[name="note-pin-new2"]').fill(P2)
-    _tap(secA.locator('form').get_by_role('button', name='Zmień PIN', exact=True))
-    secA.get_by_role('status').filter(has_text='PIN zmieniony').wait_for(timeout=8000)
-    pgC, secC = _page(ctx, a.url)
-    r['O3_kontrola_swieza_karta_stary_P1'] = _try_unlock(pgC, secC, P1)
-    pgC.close()
-    r['O3_B_nowy_P2'] = _try_unlock(pgB, secB, P2)
-    if r['O3_B_nowy_P2'] != 'OTWARTE':
-        fails.append(f"O3: B nie przyjmuje nowego PIN-u ({r['O3_B_nowy_P2']})")
-    if 'Zły PIN' not in r['O3_kontrola_swieza_karta_stary_P1']:
-        fails.append(f"O3 kontrola: stary PIN otwiera ({r['O3_kontrola_swieza_karta_stary_P1']})")
-    r['O3_B_widzi'] = list(_vals(secB))
-    # O2: B zablokowane (rekord P2 w pamięci), A: „Nie pamiętam PIN-u” → P3, nowa notatka
-    _tap(secB.get_by_role('button', name='Zablokuj notatki', exact=True)); pgB.wait_for_timeout(500)
-    _forget_all(pgA, secA, P3)
-    _write(pgA, secA, 'Po resecie A', 'Nowa treść A')
-    secA.get_by_role('status').filter(has_text='Zapisano').wait_for(timeout=8000)
-    r['O2_B_stary_P2_po_resecie'] = _try_unlock(pgB, secB, P2)
-    if r['O2_B_stary_P2_po_resecie'] == 'OTWARTE':
-        fails.append('O2: B otworzyło się starym PIN-em po „Nie pamiętam PIN-u” na A')
-    r['O2_kontrola_B_nowy_P3'] = _try_unlock(pgB, secB, P3)
-    r['O2_kontrola_B_widzi'] = list(_vals(secB))
-    if r['O2_kontrola_B_nowy_P3'] != 'OTWARTE' or r['O2_kontrola_B_widzi'] != ['Po resecie A', 'Nowa treść A']:
-        fails.append(f"O2 kontrola: B z nowym PIN-em ({r['O2_kontrola_B_nowy_P3']}, {r['O2_kontrola_B_widzi']!r})")
-    # O2-bis: B ODBLOKOWANE (klucz P3 w pamięci), A drugi raz „Nie pamiętam PIN-u” → P4; B zapisuje starym kluczem
-    _forget_all(pgA, secA, P4)
-    secB.locator('textarea').first.fill('Tekst B po cudzym resecie')
+    pgB, secB = _page(ctx, a.url)                                # B: klucz K1 w pamięci
+    r['B_widzi_przed'] = list(_vals(secB))
+    old_id = pgB.evaluate("JSON.parse(localStorage.getItem('terapia_demo_local_v1')).noteDek.dekId")
+    pgB.evaluate(ROTATE_JS)                                      # „admin” wymienia klucz w bazie
+    secB.locator('textarea').first.fill('Tekst B po wymianie klucza')
     _tap(secB.get_by_role('button', name='Zapisz', exact=True))
-    st = secB.get_by_role('status').filter(has_text='Nie zapisano')
+    st = pgB.locator('section[aria-label="Moje notatki"]').first.get_by_role('status').filter(has_text='Zapisano')
     try:
-        st.first.wait_for(timeout=8000)
-        r['O2bis_B_status'] = st.first.inner_text()
+        st.first.wait_for(timeout=10000)
+        r['O2_B_status'] = 'Zapisano'
     except Exception:
-        r['O2bis_B_status'] = secB.get_by_role('status').first.inner_text() if secB.get_by_role('status').count() else '?'
-    r['O2bis_B_tekst_zostal'] = secB.locator('textarea').first.input_value() == 'Tekst B po cudzym resecie' if secB.locator('textarea').count() else False
-    r['O2bis_kontrola_brak_tekstu_B_w_bazie'] = 'Tekst B po cudzym resecie' not in _local(pgB)
-    if 'innym urządzeniu' not in r['O2bis_B_status'] or not r['O2bis_B_tekst_zostal']:
-        fails.append(f"O2bis: zapis starym kluczem nie odrzucony czytelnie ({r['O2bis_B_status']!r}, tekst został: {r['O2bis_B_tekst_zostal']})")
-    pgD, secD = _page(ctx, a.url)
-    r['O2bis_kontrola_D_P4'] = _try_unlock(pgD, secD, P4)
-    r['O2bis_kontrola_D_nieczytelne'] = 'nie da się odszyfrować' in secD.inner_text()
-    if r['O2bis_kontrola_D_P4'] != 'OTWARTE' or r['O2bis_kontrola_D_nieczytelne']:
-        fails.append(f"O2bis kontrola: aktualne urządzenie ({r['O2bis_kontrola_D_P4']}, nieczytelne: {r['O2bis_kontrola_D_nieczytelne']})")
-    # O2: nieczytelna notatka (szyfrogram poprawnego formatu, ale nie tym kluczem) → „Usuń tę notatkę”
-    pgD.evaluate("""() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1'));
+        s2 = pgB.locator('section[aria-label="Moje notatki"]').first.get_by_role('status')
+        r['O2_B_status'] = s2.first.inner_text() if s2.count() else '?'
+    _ready(pgB)
+    r['O2_B_tekst'] = list(_vals(pgB.locator('section[aria-label="Moje notatki"]').first))
+    stored = pgB.evaluate("(() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1')); return { id: s.noteDek.dekId, notes: s.myNotes }; })()")
+    r['O2_nowa_wersja_klucza'] = stored['id'] != old_id
+    r['O2_kontrola_brak_jawnego_w_bazie'] = 'Tekst B po wymianie klucza' not in json.dumps(stored['notes'], ensure_ascii=False)
+    if r['O2_B_status'] != 'Zapisano' or r['O2_B_tekst'][1] != 'Tekst B po wymianie klucza':
+        fails.append(f"O2: zapis po wymianie klucza nie przeszedł sam ({r['O2_B_status']!r}, {r['O2_B_tekst']!r})")
+    if not r['O2_kontrola_brak_jawnego_w_bazie']:
+        fails.append('O2 kontrola: jawny tekst w bazie')
+    pgC, secC = _page(ctx, a.url)
+    r['O2_kontrola_C_widzi'] = list(_vals(secC))
+    if r['O2_kontrola_C_widzi'] != ['Notatka A', 'Tekst B po wymianie klucza']:
+        fails.append(f"O2 kontrola: świeża karta nie czyta zapisu B ({r['O2_kontrola_C_widzi']!r})")
+    # nieczytelna notatka (szyfrogram poprawnego formatu, ale nie tym kluczem) → „Usuń tę notatkę”
+    pgC.evaluate("""() => { const s = JSON.parse(localStorage.getItem('terapia_demo_local_v1'));
         s.myNotes = {}; for (let i = 1; i <= 30; i++) { const id = 'sp-' + i; s.myNotes[id] = { meetingId: id, title: 'rr1:' + 'A'.repeat(44), note: '', updatedAt: new Date().toISOString() }; }
         localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); }""")
-    pgD.reload(wait_until='load')
-    secD = _goto_notes(pgD); pgD.wait_for_function(WAIT_GONE, timeout=10000)
-    _try_unlock(pgD, secD, P4)
-    r['O2_nieczytelna_przycisk_usun'] = secD.get_by_role('button', name='Usuń tę notatkę', exact=True).count()
+    pgC.reload(wait_until='load')
+    secC = _goto_notes(pgC); _ready(pgC)
+    r['O2_nieczytelna_przycisk_usun'] = secC.get_by_role('button', name='Usuń tę notatkę', exact=True).count()
     if r['O2_nieczytelna_przycisk_usun'] != 1:
         fails.append('O2: nieczytelna notatka bez przycisku „Usuń tę notatkę”')
     else:
-        secD.scroll_into_view_if_needed()
-        pgD.screenshot(path=os.path.join(a.out, 'light_11_nieczytelna_usun.png'))
-        _tap(secD.get_by_role('button', name='Usuń tę notatkę', exact=True))
-        _tap(secD.get_by_role('button', name='Tak, usuń', exact=True))
-        pgD.wait_for_timeout(800)
-        r['O2_kontrola_po_usunieciu_edytor'] = secD.locator('textarea, button:has-text("Dodaj moją notatkę")').count() > 0 and 'nie da się odszyfrować' not in secD.inner_text()
+        secC.scroll_into_view_if_needed()
+        pgC.screenshot(path=os.path.join(a.out, 'light_11_nieczytelna_usun.png'))
+        _tap(secC.get_by_role('button', name='Usuń tę notatkę', exact=True))
+        _tap(secC.get_by_role('button', name='Tak, usuń', exact=True))
+        pgC.wait_for_timeout(800)
+        r['O2_kontrola_po_usunieciu_edytor'] = secC.locator('textarea, button:has-text("Dodaj moją notatkę")').count() > 0 and 'nie da się odszyfrować' not in secC.inner_text()
         if not r['O2_kontrola_po_usunieciu_edytor']:
             fails.append('O2 kontrola: po usunięciu nieczytelnej notatki edytor nie wrócił')
     r['bledy_konsoli'] = errs[:]
-    fails += [f'O2/O3: {e}' for e in errs]
+    fails += [f'O2: {e}' for e in errs]
     ctx.close()
     return r
 
 
-def o4_blokada_w_locie(br, a, fails, delay=4000):
-    """O4: „Zablokuj” w trakcie wolnego zapisu, w międzyczasie dopisek → po odblokowaniu PEŁNY tekst.
-    Kontrola: zapis pada (terapia_test_save_fail) + „Zablokuj” → trwały komunikat „NIE została zapisana”."""
+def klucz_niedostepny(br, a, fails):
+    """Klucza nie da się pobrać (sieć) → komunikat, „Spróbuj ponownie”, BRAK edytora (nic jawnego nie pójdzie do bazy).
+    Kontrola: po ponowieniu (sieć wróciła) edytor jest."""
     r: dict = {}
-    pin = 'blokada pin 1'
     ctx, pg, errs = _ctx(br)
     pg.goto(a.url, wait_until='load'); pg.wait_for_timeout(800)
     pg.evaluate(RESET_JS)
+    pg.evaluate("localStorage.setItem('terapia_test_key_fail', 'Failed to fetch (test)')")
     pg.reload(wait_until='load')
-    sec = _goto_notes(pg); pg.wait_for_function(WAIT_GONE, timeout=10000)
-    _setup_pin(pg, sec, pin); pg.wait_for_function(NOTES_READY, timeout=15000)
-    pg.evaluate(f"localStorage.setItem('terapia_test_save_delay', '{delay}')")
-    if sec.get_by_role('button', name='Dodaj moją notatkę', exact=True).count():
-        _tap(sec.get_by_role('button', name='Dodaj moją notatkę', exact=True))
-    sec.locator('input').first.fill('Tytuł')
-    sec.locator('textarea').first.fill('Część 1.')
-    sec.get_by_text('Zapisuję').first.wait_for(timeout=6000)
-    sec.locator('textarea').first.fill('Część 1. DOPISEK w trakcie zapisu.')
-    t0 = time.time()
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
-    sec.locator('textarea').first.wait_for(state='detached', timeout=1000)   # R2-2: edytor znika od razu
-    r['R2_2_edytor_znika_s'] = round(time.time() - t0, 2)
-    r['R2_2_status_blokuje'] = sec.get_by_role('status').filter(has_text='Blokuję… dokańczam zapis').count() == 1
-    if r['R2_2_edytor_znika_s'] >= 1 or not r['R2_2_status_blokuje']:
-        fails.append(f"R2-2: edytor po „Zablokuj” {r['R2_2_edytor_znika_s']} s, status „Blokuję…”: {r['R2_2_status_blokuje']}")
+    sec = _goto_notes(pg); _ready(pg)
+    r['komunikat'] = sec.get_by_role('alert').first.inner_text() if sec.get_by_role('alert').count() else ''
+    r['pola_edycji'] = sec.locator('input, textarea').count()
+    r['przycisk_dodaj'] = sec.get_by_role('button', name='Dodaj moją notatkę', exact=True).count()
+    if 'klucza do notatek' not in r['komunikat'] or r['pola_edycji'] or r['przycisk_dodaj']:
+        fails.append(f"klucz niedostępny: {r['komunikat']!r}, pola {r['pola_edycji']}, dodaj {r['przycisk_dodaj']}")
     sec.scroll_into_view_if_needed()
-    pg.screenshot(path=os.path.join(a.out, 'light_13_blokuje_dokanczam.png'))
-    sec.get_by_text('Blokuję… dokańczam zapis').wait_for(state='detached', timeout=delay * 4 + 5000)
-    pg.evaluate("localStorage.removeItem('terapia_test_save_delay')")
-    r['O4_odblokowanie'] = _try_unlock(pg, sec, pin)
-    r['O4_po_odblokowaniu'] = list(_vals(sec))
-    if r['O4_po_odblokowaniu'] != ['Tytuł', 'Część 1. DOPISEK w trakcie zapisu.']:
-        fails.append(f"O4: dopisek zgubiony przy blokadzie ({r['O4_po_odblokowaniu']!r})")
-    # kontrola: zapis pada → komunikat trwały (nie w edytorze, który znika)
-    pg.evaluate("localStorage.setItem('terapia_test_save_fail', 'brak sieci (test)')")
-    sec.locator('textarea').first.fill('Zmiana, której nie da się zapisać')
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
-    sec.locator('input[name="note-pin"]').wait_for(timeout=15000)
-    notice = pg.get_by_role('alert').filter(has_text='NIE została zapisana')
-    r['O4_kontrola_komunikat'] = notice.first.inner_text() if notice.count() else ''
-    if 'NIE została zapisana' not in r['O4_kontrola_komunikat']:
-        fails.append(f"O4 kontrola: nieudany zapis przy blokadzie bez trwałego komunikatu ({r['O4_kontrola_komunikat']!r})")
-    r['R3_1_zablokowane'] = _locked_hides_unsaved(pg, 'Zmiana, której nie da się zapisać', fails, 'O4')
-    pg.screenshot(path=os.path.join(a.out, 'light_15_niezapisany_zablokowane.png'))
-    sec.get_by_text('Blokuję… dokańczam zapis').wait_for(state='detached', timeout=15000)
-    pg.evaluate("localStorage.removeItem('terapia_test_save_fail')")
-    r['R3_1_kontrola_odblokowanie'] = _try_unlock(pg, sec, pin)
-    r['R2_3_tekst_w_komunikacie'] = _unsaved_text(pg)
-    if 'Zmiana, której nie da się zapisać' not in r['R2_3_tekst_w_komunikacie']:
-        fails.append(f"R2-3/R3-1 kontrola: po odblokowaniu niezapisanego tekstu nie da się odzyskać ({r['R2_3_tekst_w_komunikacie']!r})")
-    pg.screenshot(path=os.path.join(a.out, 'light_12_komunikat_niezapisane.png'))
-    pg.evaluate("localStorage.removeItem('terapia_test_save_fail')")
+    pg.screenshot(path=os.path.join(a.out, 'light_9_klucz_niedostepny.png'))
+    pg.evaluate("localStorage.removeItem('terapia_test_key_fail')")
+    _tap(sec.get_by_role('button', name='Spróbuj ponownie', exact=True))
+    _ready(pg)
+    pg.wait_for_timeout(300)
+    r['kontrola_po_ponowieniu'] = sec.get_by_role('button', name='Dodaj moją notatkę', exact=True).count() + sec.locator('textarea').count()
+    if not r['kontrola_po_ponowieniu']:
+        fails.append('klucz niedostępny — kontrola: po „Spróbuj ponownie” brak edytora')
+    # konsola: oczekiwanych błędów sieci w tym scenariuszu nie ma (demo rzuca w kodzie, nic nie loguje)
     r['bledy_konsoli'] = errs[:]
-    fails += [f'O4: {e}' for e in errs]
+    fails += [f'klucz niedostępny: {e}' for e in errs]
     ctx.close()
     return r
-
-
-def _locked_hides_unsaved(pg, secret, fails, label):
-    """R3-1: notatki zablokowane → komunikat bez przycisku i bez jawnego tekstu na stronie."""
-    btn = pg.get_by_role('button', name='Pokaż niezapisany tekst', exact=True).count()
-    on_page = secret in pg.evaluate("document.body.innerText") or pg.evaluate(
-        "(t) => [...document.querySelectorAll('textarea,input')].some(e => e.value.includes(t))", secret)
-    info = pg.get_by_text('odblokuj notatki PIN-em, żeby go zobaczyć').count()
-    ok = btn == 0 and not on_page and info >= 1
-    if not ok:
-        fails.append(f'R3-1 {label}: po blokadzie jawny niezapisany tekst dostępny bez PIN-u (przycisk {btn}, na stronie {on_page}, info {info})')
-    return {'przycisk': btn, 'tekst_na_stronie': on_page, 'informacja': info}
 
 
 def _unsaved_text(pg):
@@ -590,40 +444,35 @@ def _unsaved_text(pg):
     return box.first.input_value() if box.count() else ''
 
 
-def r2_3_zapis_dluzszy_niz_blokada(br, a, fails, delay=6000, drain_ms=1500):
-    """R2-3: zapis trwa dłużej, niż blokada czeka → dopisek do skopiowania z komunikatu (tylko pamięć karty).
-    Kontrola: tekst nie trafił do localStorage jako jawny (pamięć karty, nie storage)."""
+def r2_3_zapis_padl_po_zmianie_zajec(br, a, fails):
+    """R2-3: zapis pada (sieć), a edytora już nie ma (przełączono zajęcia) → trwały komunikat „NIE została zapisana”
+    z tekstem do skopiowania (tylko pamięć karty). Kontrola: tekst nie trafił do localStorage jawnie."""
     r: dict = {}
-    pin = 'dlugi zapis 1'
     ctx, pg, errs = _ctx(br)
     pg.goto(a.url, wait_until='load'); pg.wait_for_timeout(800)
     pg.evaluate(RESET_JS)
     pg.reload(wait_until='load')
-    sec = _goto_notes(pg); pg.wait_for_function(WAIT_GONE, timeout=10000)
-    _setup_pin(pg, sec, pin); pg.wait_for_function(NOTES_READY, timeout=15000)
-    pg.evaluate(f"localStorage.setItem('terapia_test_save_delay', '{delay}'); localStorage.setItem('terapia_test_drain_ms', '{drain_ms}')")
+    sec = _goto_notes(pg); _ready(pg)
+    pg.evaluate("localStorage.setItem('terapia_test_save_fail', 'brak sieci (test)')")
     if sec.get_by_role('button', name='Dodaj moją notatkę', exact=True).count():
         _tap(sec.get_by_role('button', name='Dodaj moją notatkę', exact=True))
-    sec.locator('input').first.fill('Długi')
-    sec.locator('textarea').first.fill('Część A.')
-    sec.get_by_text('Zapisuję').first.wait_for(timeout=delay + 4000)
-    sec.locator('textarea').first.fill('Część A. DOPISEK przy wolnym łączu.')
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
+    sec.locator('input').first.fill('Tytuł')
+    sec.locator('textarea').first.fill('DOPISEK bez sieci')
+    _tap(pg.get_by_role('button', name='Następne zajęcia', exact=True).first)      # odmontowanie → zapis w tle pada
     notice = pg.get_by_role('alert').filter(has_text='NIE została zapisana')
-    notice.first.wait_for(timeout=drain_ms + 5000)
-    r['komunikat'] = notice.first.inner_text()
-    r['R3_1_zablokowane'] = _locked_hides_unsaved(pg, 'DOPISEK przy wolnym łączu', fails, 'R2-3')
-    pg.wait_for_timeout(delay + 1000)                      # rozpoczęty zapis wraca, dopisku nie ma czym zaszyfrować
-    pg.evaluate("localStorage.removeItem('terapia_test_save_delay')")
-    r['R3_1_kontrola_odblokowanie'] = _try_unlock(pg, sec, pin)
+    try:
+        notice.first.wait_for(timeout=8000)
+        r['komunikat'] = notice.first.inner_text()
+    except Exception:
+        r['komunikat'] = ''
     r['tekst'] = _unsaved_text(pg)
-    if 'DOPISEK przy wolnym łączu' not in r['tekst']:
-        fails.append(f"R2-3: zapis > czasu blokady — dopisek nie do odzyskania ({r['tekst']!r})")
-    pg.screenshot(path=os.path.join(a.out, 'light_14_niezapisany_tekst.png'))
-    r['kontrola_brak_jawnego_w_storage'] = 'DOPISEK przy wolnym łączu' not in _local(pg)
+    if 'DOPISEK bez sieci' not in r['tekst']:
+        fails.append(f"R2-3: niezapisany tekst nie do odzyskania ({r['komunikat']!r}, {r['tekst']!r})")
+    pg.screenshot(path=os.path.join(a.out, 'light_12_komunikat_niezapisane.png'))
+    r['kontrola_brak_jawnego_w_storage'] = 'DOPISEK bez sieci' not in _local(pg)
     if not r['kontrola_brak_jawnego_w_storage']:
         fails.append('R2-3 kontrola: niezapisany tekst trafił jawnie do localStorage')
-    pg.evaluate("localStorage.removeItem('terapia_test_drain_ms')")
+    pg.evaluate("localStorage.removeItem('terapia_test_save_fail')")
     r['bledy_konsoli'] = errs[:]
     fails += [f'R2-3: {e}' for e in errs]
     ctx.close()
@@ -633,9 +482,8 @@ def r2_3_zapis_dluzszy_niz_blokada(br, a, fails, delay=6000, drain_ms=1500):
 def r2_1_dluga_notatka(br, a, fails):
     """R2-1: jawne notatki po 20 000 znaków z polskimi literami szyfrują się (warunek migracji bez treści w URL).
     Kontrola: migracja, która pada (terapia_test_save_fail), daje komunikat „Nie udało się zaszyfrować N notatek”, a po
-    naprawie (kolejne odblokowanie) notatki się szyfrują."""
+    naprawie (następne wejście) notatki się szyfrują."""
     r: dict = {}
-    pin = 'dluga notatka 1'
     longtxt = ('Zażółć gęślą jaźń — ćwiczenie z asertywności. ' * 500)[:20000]
     ctx, pg, errs = _ctx(br)
     pg.goto(a.url, wait_until='load'); pg.wait_for_timeout(800)
@@ -644,8 +492,7 @@ def r2_1_dluga_notatka(br, a, fails):
         s.myNotes = {}; for (let i = 1; i <= 12; i++) { const id = 'sp-' + i; s.myNotes[id] = { meetingId: id, title: 'Długa ' + id, note: t, updatedAt: new Date(Date.now() - i * 1000).toISOString() }; }
         localStorage.setItem('terapia_demo_local_v1', JSON.stringify(s)); localStorage.setItem('terapia_test_save_fail', 'brak sieci (test)'); }""", longtxt)
     pg.reload(wait_until='load')
-    sec = _goto_notes(pg); pg.wait_for_function(WAIT_GONE, timeout=10000)
-    _setup_pin(pg, sec, pin); pg.wait_for_function(NOTES_READY, timeout=30000)
+    sec = _goto_notes(pg); _ready(pg, 30000)
     notice = pg.get_by_role('alert').filter(has_text='Nie udało się zaszyfrować')
     try:
         notice.first.wait_for(timeout=8000)
@@ -656,9 +503,8 @@ def r2_1_dluga_notatka(br, a, fails):
         fails.append(f"R2-1 kontrola: nieudana migracja po cichu ({r['kontrola_komunikat_bledu']!r})")
     _tap(pg.get_by_role('button', name='Zamknij komunikat', exact=True))
     pg.evaluate("localStorage.removeItem('terapia_test_save_fail')")
-    _tap(sec.get_by_role('button', name='Zablokuj notatki', exact=True))
-    sec.get_by_text('Blokuję… dokańczam zapis').wait_for(state='detached', timeout=10000)
-    r['odblokowanie'] = _try_unlock(pg, sec, pin)
+    pg.reload(wait_until='load')                                   # następne wejście — migracja jeszcze raz
+    sec = _goto_notes(pg); _ready(pg, 30000)
     pg.wait_for_timeout(1000)
     t, n = _vals(sec)
     r['edytor'] = {'tytul': t, 'dlugosc': len(n or ''), 'zgodna': n == longtxt}
@@ -696,10 +542,10 @@ def main() -> int:
         rep['blad_odczytu'] = load_error(br, a, fails)
         rep['szyfrowanie'] = crypto_flow(br, a, fails)
         rep['O1_migracja_wyscig'] = o1_migracja_wyscig(br, a, fails)
-        rep['O2_O3_dwa_urzadzenia'] = o23_dwa_urzadzenia(br, a, fails)
-        rep['O4_blokada_w_locie'] = o4_blokada_w_locie(br, a, fails)
+        rep['O2_klucz_wymieniony'] = o2_klucz_wymieniony(br, a, fails)
+        rep['klucz_niedostepny'] = klucz_niedostepny(br, a, fails)
         rep['R2_1_dluga_notatka'] = r2_1_dluga_notatka(br, a, fails)
-        rep['R2_3_zapis_dluzszy_niz_blokada'] = r2_3_zapis_dluzszy_niz_blokada(br, a, fails)
+        rep['R2_3_zapis_padl_po_zmianie_zajec'] = r2_3_zapis_padl_po_zmianie_zajec(br, a, fails)
         for scheme in ('light', 'dark'):
             r: dict = {}
             rep['schemes'][scheme] = r
@@ -713,7 +559,7 @@ def main() -> int:
             pg.wait_for_timeout(1500)
             pg.evaluate("document.getElementById('tresc')?.scrollIntoView()")
             pg.wait_for_timeout(600)
-            _unlock(pg)
+            _ready(pg)
 
             # 1. notatka
             add = pg.get_by_role('button', name='Dodaj moją notatkę', exact=True).first
@@ -741,7 +587,7 @@ def main() -> int:
             pg.wait_for_timeout(1500)
             pg.evaluate("document.getElementById('tresc')?.scrollIntoView()")
             pg.wait_for_timeout(500)
-            _unlock(pg)
+            _ready(pg)
             # pola po selektorze w sekcji (nazwa dostępna pola z treścią zawiera jego wartość — get_by_label(exact) by nie trafił)
             sec = pg.locator('section[aria-label="Moje notatki"]').first
             t_val = sec.locator('input').first.input_value() if sec.locator('input').count() else ''

@@ -9,10 +9,13 @@ import {
   DEMO_MEETINGS, DEMO_MEMBERS, DEMO_MESSAGES, DEMO_PROGRAM, DEMO_PROGRAM_NAME,
 } from '../demo/demoData';
 import { DATA_MODE } from './supabaseClient';
-import { clipUnits, isEncrypted, type NoteKeyRecord } from './noteCrypto';
+import { clipUnits, isEncrypted, toB64 } from './noteCrypto';
 import { URL_SAFE_MAX, filterQueryString, migrationFilter } from './noteMigration';
 import { vaultSetSource } from './noteVault';
 import { SupabaseSource } from './supabaseSource';
+
+/** Klucz notatek z bazy (D043): `dek` = Base64 32 B, `dekId` = wersja klucza (każdy zapis szyfrogramu ją niesie). */
+export interface NoteKey { dek: string; dekId: string }
 
 export interface GroupDataSource {
   readonly isDemo: boolean;
@@ -53,23 +56,18 @@ export interface GroupDataSource {
    *  `null` = funkcji nie ma (baza bez migracji 0009). Inny błąd odczytu RZUCA — ekran blokuje edycję (nie nadpisze starej notatki). */
   myNotes(): Promise<Record<string, MeetingNote> | null>;
   /** Zapisz moją notatkę. NIGDY nie kasuje — pusty tytuł i pusta treść = błąd (usuwanie tylko przez deleteMyNote).
-   *  `dekId` = id klucza, którym zaszyfrowano (D042); baza odrzuca szyfrogram nieaktualnym kluczem → Error('KEY_STALE…'). */
+   *  `dekId` = id klucza, którym zaszyfrowano (D043); baza odrzuca szyfrogram nieaktualnym kluczem → Error('KEY_STALE…'). */
   saveMyNote(meetingId: string, title: string, note: string, dekId?: string | null): Promise<MeetingNote>;
   /** Migracja starej JAWNEJ notatki: zapis WARUNKOWY — tylko gdy wiersz ma wciąż `updated_at` z migawki (O1: inne urządzenie
    *  mogło ją zmigrować/zmienić). Warunek BEZ treści (R2-1: treść w URL = 400/414 i wyciek do logów). `null` = zmieniona, nic nie nadpisano. */
   migrateMyNote(meetingId: string, expectedUpdatedAt: string, sealed: { title: string; note: string }, dekId: string): Promise<MeetingNote | null>;
   /** Świadome usunięcie mojej notatki (przycisk „Usuń moją notatkę” z potwierdzeniem). */
   deleteMyNote(meetingId: string): Promise<void>;
-  // ── Szyfrowanie notatek (D042, migracja 0016). Pola notatek mogą przychodzić/wychodzić jako szyfrogram „rr1:…” —
+  // ── Szyfrowanie notatek (D043, migracja 0016). Pola notatek mogą przychodzić/wychodzić jako szyfrogram „rr1:…” —
   //    źródło NIE przycina ich i nie zagląda w treść; szyfruje/odszyfrowuje wyłącznie przeglądarka (noteVault).
-  /** Mój owinięty klucz notatek; null = PIN nieustawiony; 'unavailable' = baza bez 0016 (notatki jawne jak dotąd). */
-  noteKey(): Promise<NoteKeyRecord | null | 'unavailable'>;
-  /** Pierwsze ustawienie PIN-u. Już jest (inne urządzenie) → Error('KEY_EXISTS'). */
-  createNoteKey(rec: NoteKeyRecord): Promise<void>;
-  /** Zmiana PIN-u — tylko gdy w bazie wciąż jest `oldWrapped`; inaczej Error('KEY_CHANGED'). */
-  replaceNoteKey(oldWrapped: string, rec: NoteKeyRecord): Promise<void>;
-  /** „Nie pamiętam PIN-u”: usuń WSZYSTKIE moje notatki i mój klucz — jedną transakcją (funkcja note_keys_reset, 0016). */
-  resetMyNotes(): Promise<void>;
+  /** MÓJ klucz notatek (Base64 32 B + wersja) z funkcji `moj_klucz_notatek()` — baza tworzy go przy pierwszym wołaniu
+   *  i wydaje tylko zalogowanej osobie. 'unavailable' = baza bez 0016 (notatki jawne jak dotąd). Inny błąd RZUCA. */
+  myNoteKey(): Promise<NoteKey | 'unavailable'>;
   /** Oficjalny program cyklu (kolejność wg `position`). */
   program(): Promise<ProgramTopic[]>;
   /** Admin: zapisz cały program (nazwa + lista w tej kolejności; brak tematu na liście = usunięty). */
@@ -98,15 +96,17 @@ interface LocalState {
   hwPatch?: Record<string, Partial<Homework>>;
   deletedHomework?: string[];
   myNotes?: Record<string, MeetingNote>;
-  /** Demo: owinięty klucz notatek (jak wiersz note_keys) — notatki w demo też są szyfrowane. */
-  noteKey?: NoteKeyRecord;
+  /** Demo: klucz notatek (zamiast funkcji bazy) — notatki w demo też są szyfrowane. Demo nie ma prawdziwych danych,
+   *  więc klucz leży tu jawnie obok szyfrogramów; w wersji z bazą klucz jest TYLKO w pamięci karty. */
+  noteDek?: NoteKey;
   program?: ProgramTopic[];
   programName?: string;
 }
 
-/** Flagi WYŁĄCZNIE dla testów demo (localStorage); w wersji z bazą nieużywane. */
+/** Flagi WYŁĄCZNIE dla testów demo; w wersji z bazą nieużywane. sessionStorage (jedna karta = jedno „urządzenie”)
+ *  ma pierwszeństwo przed localStorage (wszystkie karty). */
 function testFlag(key: string): string {
-  try { return localStorage.getItem(key) ?? ''; } catch { return ''; }
+  try { return sessionStorage.getItem(key) ?? localStorage.getItem(key) ?? ''; } catch { return ''; }
 }
 
 function readLocal(): LocalState {
@@ -282,20 +282,19 @@ class DemoSource implements GroupDataSource {
     delete notes[meetingId];
     s.myNotes = notes; writeLocal(s);
   }
-  async noteKey() { return readLocal().noteKey ?? null; }
-  async createNoteKey(rec: NoteKeyRecord) {
+  async myNoteKey(): Promise<NoteKey> {
+    const delay = Number(testFlag('terapia_test_key_delay')) || 0;   // test: wolne pobieranie klucza
+    if (delay > 0) await new Promise(r => setTimeout(r, delay));
+    const fail = testFlag('terapia_test_key_fail');                   // test: klucza nie da się pobrać (sieć)
+    if (fail) throw new Error(fail);
     const s = readLocal();
-    if (s.noteKey) throw new Error('KEY_EXISTS');
-    s.noteKey = rec; writeLocal(s);
-  }
-  async replaceNoteKey(oldWrapped: string, rec: NoteKeyRecord) {
-    const s = readLocal();
-    if (s.noteKey?.wrappedDek !== oldWrapped) throw new Error('KEY_CHANGED');
-    s.noteKey = rec; writeLocal(s);
-  }
-  async resetMyNotes() {
-    const s = readLocal();
-    delete s.myNotes; delete s.noteKey; writeLocal(s); // jeden zapis = „jedna transakcja” jak note_keys_reset
+    if (!s.noteDek) {                                                 // jak w bazie: tworzony przy pierwszym wołaniu
+      const raw = globalThis.crypto.getRandomValues(new Uint8Array(32));
+      s.noteDek = { dek: toB64(raw), dekId: globalThis.crypto.randomUUID() };
+      raw.fill(0);
+      writeLocal(s);
+    }
+    return s.noteDek;
   }
   async program() { return [...(readLocal().program ?? DEMO_PROGRAM)].sort((a, b) => a.position - b.position); }
   async saveProgram(name: string, list: { id?: string; title: string; note?: string }[]) {
@@ -315,9 +314,9 @@ class DemoSource implements GroupDataSource {
 export const clipTitle = (t: string) => (isEncrypted(t) ? t : clipUnits(t.trim(), 200));
 export const clipNote = (n: string) => (isEncrypted(n) ? n : clipUnits(n, 20000));
 
-/** Demo udaje wyzwalacz bazy meeting_notes_require_enc (0016) — te same odmowy co na żywo. */
+/** Demo udaje wyzwalacz bazy meeting_notes_require_enc (0016) — te same odmowy co na żywo (KEY_STALE, jawny po kluczu). */
 function demoNoteGuard(s: LocalState, title: string, note: string, dekId?: string | null) {
-  const key = s.noteKey;
+  const key = s.noteDek;
   const fields = [title, note].filter(x => x !== '');
   if (fields.some(x => isEncrypted(x)) && (!key || dekId !== key.dekId))
     throw new Error('KEY_STALE: Klucz notatek zmienił się na innym urządzeniu — odblokuj notatki ponownie.');
@@ -327,6 +326,6 @@ function demoNoteGuard(s: LocalState, title: string, note: string, dekId?: strin
 
 /** Jedno źródło danych całej aplikacji — demo albo Supabase grupy (decyduje build). */
 export const groupData: GroupDataSource = DATA_MODE === 'supabase' ? new SupabaseSource() : new DemoSource();
-vaultSetSource(groupData); // sejf notatek (D042) korzysta z tego samego źródła
+vaultSetSource(groupData); // sejf notatek (D043) korzysta z tego samego źródła
 /** Dostęp do implementacji Supabase (logowanie ustawia zalogowanego użytkownika). */
 export const supabaseSource = groupData instanceof SupabaseSource ? groupData : null;

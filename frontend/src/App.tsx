@@ -31,7 +31,7 @@ import type { Member } from './types/group';
 import { clearProfile, DEFAULT_PROFILE, loadProfile, Profile, publicView, saveProfile } from './services/profile';
 import { useAuth, type MemberRow } from './components/AuthGate';
 import { supabaseSource } from './services/groupData';
-import { NoteNotice } from './components/NoteLock';
+import { NoteNotice } from './components/NoteNotice';
 
 /** Faza 2: profil z bazy (wiersz members) w kształcie profilu aplikacji. */
 function profileFromMember(m: MemberRow): Profile {
