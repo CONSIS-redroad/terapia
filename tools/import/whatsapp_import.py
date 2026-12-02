@@ -565,10 +565,13 @@ class Harmonogram:
     przy wgrywaniu z bazy (`meetings`). Godzina rozpoczęcia odróżnia zdjęcie Z zajęć od zdjęcia sprzed zajęć."""
     daty: list[dt.date] = field(default_factory=list)
     dzien_tygodnia: int = 1          # 0 = poniedziałek; grupa: wtorki
+    odwolane: list[dt.date] = field(default_factory=list)
     start: dt.time = dt.time(16, 30)
     z_bazy: bool = False
 
     def jest(self, d: dt.date) -> bool:
+        if d in self.odwolane:
+            return False
         return d in self.daty if self.daty else d.weekday() == self.dzien_tygodnia
 
     def zajecia_dla_zdjecia(self, czas: dt.datetime, dni: int = 2) -> dt.date | None:
@@ -715,6 +718,151 @@ def _sprawdz_ocr(surowe: bytes, po: bytes, stan: str) -> tuple[bytes | None, str
     return po, (stan if jak >= 0.6 else stan + '_do_sprawdzenia')
 
 
+# ───────────────────────── wersja do czytnika (lektura z lektorem) ─────────────────────────
+
+_STRONA = re.compile(r'^(?:\d{1,3}|-\s*\d{1,3}\s*-|str(?:ona)?\.?\s*\d{1,3}(?:\s*(?:z|/)\s*\d{1,3})?|\d{1,3}\s*/\s*\d{1,3})$', re.I)
+_PUNKT = re.compile(r'^\s*(?:[•●▪◦·\-–—*]|\d{1,2}[.)])\s+')
+
+
+def _zdanie(t: str) -> str:
+    """WERSALIKI → zwykła pisownia (lektor czyta wersaliki jak skróty)."""
+    litery = [c for c in t if c.isalpha()]
+    if len(litery) >= 4 and sum(c.isupper() for c in litery) / len(litery) > 0.8:
+        t = t.lower()
+        return t[:1].upper() + t[1:]
+
+    # pojedyncze słowa WERSALIKAMI (≥ 4 litery; skróty typu DDA/AA zostają) → zwykła pisownia
+    def slowo(m: re.Match) -> str:
+        w, poczatek = m.group(0), m.start() == 0 or re.search(r'[.!?…:]\s*$', t[:m.start()])
+        return w.capitalize() if poczatek else w.lower()
+    return re.sub(r'\b[A-ZĄĆĘŁŃÓŚŹŻ]{4,}\b', slowo, t)
+
+
+def _czysc_linie(t: str) -> str:
+    t = _URL.sub('', t)
+    t = re.sub(r'\bwww\.\S+', '', t)
+    t = _EMAIL.sub('', t)
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def lektura_z_pdf(data: bytes, tytul: str) -> tuple[list[dict], int]:
+    """Sekcje czytnika (`archive_items.body.sections[{title, blocks}]`) z PDF-a z warstwą tekstu: nagłówki = większa czcionka
+    (≥ 1,2 × mediana) albo krótka linia pogrubiona; bez numerów stron, powtarzających się stopek/nagłówków, adresów i WERSALIKÓW;
+    przeniesienia „-” sklejone, punkty → listy. Zwraca (sekcje, liczba znaków tekstu — do oceny nagrania MP3)."""
+    import fitz
+    linie: list[tuple[int, float, bool, str]] = []          # (strona, rozmiar, pogrubiona, tekst)
+    with fitz.open(stream=data, filetype='pdf') as d:
+        strony = d.page_count
+        for nr, pg in enumerate(d):
+            for b in pg.get_text('dict').get('blocks', []):
+                for l in b.get('lines', []):
+                    sp = [x for x in l.get('spans', []) if x.get('text', '').strip()]
+                    if not sp:
+                        continue
+                    txt = ''.join(x['text'] for x in sp).strip()
+                    roz = max(x.get('size', 0) for x in sp)
+                    bold = all((x.get('flags', 0) & 16) or 'bold' in x.get('font', '').lower() for x in sp)
+                    linie.append((nr, roz, bold, txt))
+                linie.append((nr, 0, False, ''))           # koniec bloku = koniec akapitu
+    if not linie:
+        return [], 0
+    # stopki / nagłówki stron: ta sama linia na ≥ połowie stron
+    ile = Counter()
+    for nr, _, _, t in {(a, 0, False, re.sub(r'\d+', '#', t)) for a, _, _, t in linie if t}:
+        ile[t] += 1
+    powt = {t for t, n in ile.items() if strony >= 2 and n >= max(2, strony / 2)}
+    # rozmiar tekstu głównego = rozmiar z największą liczbą ZNAKÓW (warstwa OCR ma setki linii-okruchów o rozmiarze ~1)
+    wagi: Counter = Counter()
+    for _, r, _, t in linie:
+        if t and r >= 3:
+            wagi[round(r)] += len(t)
+    med = wagi.most_common(1)[0][0] if wagi else 0
+    sekcje: list[dict] = [{'title': tytul, 'blocks': []}]
+    akapit: list[str] = []
+    lista: list[str] = []
+
+    def zamknij_akapit():
+        if akapit:
+            tekst = ' '.join(akapit)
+            tekst = re.sub(r'(\w)- (\w)', r'\1\2', tekst)
+            if tekst.strip():
+                sekcje[-1]['blocks'].append({'t': 'p', 'text': _zdanie(tekst.strip())})
+            akapit.clear()
+
+    def zamknij_liste():
+        if lista:
+            sekcje[-1]['blocks'].append({'t': 'ul', 'items': [_zdanie(x) for x in lista]})
+            lista.clear()
+
+    for _, roz, bold, t in linie:
+        if not t:
+            zamknij_akapit()
+            continue
+        if _STRONA.match(t) or re.sub(r'\d+', '#', t) in powt:
+            continue
+        t = _czysc_linie(t)
+        if not t:
+            continue
+        naglowek = len(t) <= 60 and len(t.split()) <= 8 and not t.endswith(('.', ',', ';', ':')) and             sum(c.isalpha() for c in t) >= 3 and ((med and roz >= 1.25 * med) or (bold and len(t) <= 50))
+        if naglowek:
+            zamknij_akapit()
+            zamknij_liste()
+            if not sekcje[-1]['blocks'] and sekcje[-1]['title'] != tytul and len(sekcje[-1]['title']) + len(t) <= 100:
+                sekcje[-1]['title'] = sekcje[-1]['title'] + ' ' + _zdanie(t)   # nagłówek w dwóch liniach
+            elif sekcje[-1]['blocks'] or sekcje[-1]['title'] != tytul:
+                sekcje.append({'title': _zdanie(t), 'blocks': []})
+            else:
+                sekcje[-1]['title'] = _zdanie(t)
+            continue
+        if _PUNKT.match(t):
+            zamknij_akapit()
+            lista.append(_PUNKT.sub('', t))
+            continue
+        if lista and not akapit:
+            if t[:1].islower():                             # ciąg dalszy punktu
+                lista[-1] += ' ' + t
+                continue
+            zamknij_liste()
+        akapit.append(t)
+    zamknij_akapit()
+    zamknij_liste()
+    sekcje = [x for x in sekcje if x['blocks']]
+    znaki = sum(len(b.get('text', '')) + sum(len(i) for i in b.get('items', [])) for x in sekcje for b in x['blocks'])
+    znaki += sum(len(x['title']) for x in sekcje)
+    return sekcje, znaki
+
+
+def slug_lektury(tytul: str, sha: str) -> str:
+    s = unicodedata.normalize('NFKD', tytul.casefold())
+    s = ''.join(c for c in s if not unicodedata.combining(c)).replace('ł', 'l')
+    s = re.sub(r'[^a-z0-9]+', '-', s).strip('-')[:60] or 'lektura'
+    return f'wa-{s}-{sha[:6]}'
+
+
+def lektury_zrodel(prywatne: Path) -> dict[str, str]:
+    """Ścieżka PDF-a w Storage → slug lektury czytnika (z `prywatne/zrodla/*.json`)."""
+    out: dict[str, str] = {}
+    for j in sorted((prywatne / 'zrodla').glob('*.json')):
+        try:
+            d = json.loads(j.read_text(encoding='utf-8'))
+        except Exception:
+            continue
+        for z in d.get('zrodla', []):
+            if z.get('pdf') and d.get('slug'):
+                out[z['pdf']] = d['slug']
+    return out
+
+
+def stan_ocr_istniejacego(z: 'Znany', prywatne: Path) -> str:
+    """Czy plik, który JUŻ jest w aplikacji, przeszedł OCR9: lokalny ślad `ocr9_zrodla.py` (oryginał + `_ocr9.pdf` obok)."""
+    g = z.gdzie
+    if g.endswith('_ocr9.pdf') or g.endswith('_ocr9_tomek.pdf'):
+        return 'juz_ocr9'
+    if 'zrodla_ocr9/' in g and (prywatne / g).with_name(Path(g).stem + '_ocr9.pdf').exists():
+        return 'juz_ocr9'
+    return 'do_podmiany_ocr9' if z.storage else 'do_podmiany_ocr9_sciezka_nieznana'
+
+
 # ───────────────────────── rejestr ─────────────────────────
 
 def wczytaj_rejestr(p: Path) -> dict:
@@ -749,7 +897,8 @@ def _harmonogram(k: dict) -> Harmonogram:
     z = k.get('zajecia') or {}
     h, m = (z.get('start') or '16:30').split(':')
     return Harmonogram(daty=[dt.date.fromisoformat(d) for d in z.get('daty') or []],
-                       dzien_tygodnia=int(z.get('dzien_tygodnia', 1)), start=dt.time(int(h), int(m)))
+                       dzien_tygodnia=int(z.get('dzien_tygodnia', 1)), start=dt.time(int(h), int(m)),
+                       odwolane=[dt.date.fromisoformat(d) for d in z.get('odwolane') or []])
 
 
 def wykryj_prowadzaca(wiad: list[Wiadomosc], k: dict) -> str | None:
@@ -789,7 +938,8 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
     znane_pdf, znane_obr = znane if znane is not None else indeks_znanych(prywatne)
 
     R: dict = {'wiadomosci': Counter(), 'zdjecia': Counter(), 'pdf': Counter(), 'filmy': Counter(), 'inne_pliki': Counter(),
-               'linki': Counter(), 'zajecia': {}}
+               'linki': Counter(), 'zdjecia_per_zajecia': Counter(), 'lektury': Counter()}
+    lek_zrodel = lektury_zrodel(prywatne)
     zajecia_zdjec: set = set()
     propozycje: set = set()
 
@@ -891,7 +1041,7 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
                 Z['duplikat_istniejacy_' + dup[0]] += 1
                 rej['pliki'][sha] = {'status': 'duplikat', 'jak': dup[0], 'z': dup[1].gdzie}
                 continue
-            dz = harm.zajecia_dla_zdjecia(w.czas)
+            dz = harm.zajecia_na_lub_przed(w.czas, dni=35)   # ten dzień albo najbliższe poprzednie zajęcia
             rozsz_out = '.jpg' if rozsz == '.jpeg' else rozsz
             if dz:
                 rel = f'files/admin/zajecia/{dz.isoformat()}/{_rel_plik(sha, rozsz_out)}'
@@ -902,12 +1052,13 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
                         'wyslano': w.czas.isoformat(timespec='minutes')}
                 Z['do_zajec'] += 1
                 zajecia_zdjec.add(dz)
+                R['zdjecia_per_zajecia'][dz.isoformat()] += 1
             else:
                 rel = f'do_decyzji/{w.czas:%Y-%m-%d_%H%M}_{_rel_plik(sha, rozsz_out)}'
                 zapisz_plik(rel, czyste)
                 item = {'id': 'zdj-' + sha[:16], 'rodzaj': 'zdjecie_do_decyzji', 'status': 'do_decyzji', 'plik': rel,
                         'sha256': sha, 'bajty': len(czyste), 'wyslano': w.czas.isoformat(timespec='minutes'),
-                        'powod': 'brak zajęć w dniu wysłania ani 2 dni wcześniej'}
+                        'powod': 'brak zajęć w tym dniu ani wcześniej (35 dni)'}
                 Z['do_decyzji'] += 1
             if h is not None:
                 znane_obr.append(Znany(item['plik'], item.get('path'), hashlib.md5(czyste).hexdigest(), len(czyste), dhash=h))
@@ -947,8 +1098,18 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
             mat: dict
             if dup:
                 P['duplikat_' + dup[0]] += 1
-                mat = {'istniejacy': True, 'path': dup[1].storage, 'znany_jako': dup[1].gdzie}
+                mat = {'istniejacy': True, 'path': dup[1].storage, 'znany_jako': dup[1].gdzie,
+                       'lektura_slug': lek_zrodel.get(dup[1].storage or '')}
                 rej['pliki'][sha] = {'status': 'duplikat', 'jak': dup[0], 'z': dup[1].gdzie}
+                st_ist = stan_ocr_istniejacego(dup[1], prywatne)
+                P['istniejacy_' + st_ist] += 1
+                if st_ist != 'juz_ocr9':
+                    # w aplikacji ma być ZAWSZE wersja po OCR9 — podmiana tym samym torem co lektury (na słowo prowadzącego)
+                    pid = 'pod-' + hashlib.sha256((dup[1].storage or dup[1].gdzie).encode()).hexdigest()[:16]
+                    pozycja({'id': pid, 'rodzaj': 'podmiana_ocr9', 'status': 'w_paczce', 'storage': dup[1].storage,
+                             'lokalnie': dup[1].gdzie,
+                             'polecenie': (f'python tools/import/ocr9_zrodla.py {dup[1].storage} --podmien --zdalnie'
+                                           if dup[1].storage else 'ustal ścieżkę w Storage (materials.path) i podmień jak wyżej')})
             else:
                 if len(surowe) > LIMIT_PLIKU:
                     P['pominiete_za_duze'] += 1
@@ -971,6 +1132,18 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
                         'note': f'Z grupy WhatsApp, {w.czas:%d.%m.%Y}.', 'wyslano': w.czas.isoformat(timespec='minutes')}
                 pozycja(item)
                 rej['pliki'][sha] = {'status': 'w_paczce', 'id': item['id']}
+                sekcje, znaki = lektura_z_pdf(po_ocr or surowe, tytul) if (po_ocr or not ocr) else ([], 0)
+                if sekcje:
+                    slug = slug_lektury(tytul, sha)
+                    pozycja({'id': 'lek-' + sha[:16], 'rodzaj': 'lektura', 'status': 'w_paczce', 'slug': slug, 'title': tytul,
+                             'body': {'source': f'Z grupy WhatsApp, {w.czas:%d.%m.%Y}', 'sections': sekcje},
+                             'znaki': znaki, 'material_path': mat['path'], 'bajty_pdf': len(po_ocr or surowe),
+                             'data_zajec': dz.isoformat() if dz else None, 'wyslano': w.czas.isoformat(timespec='minutes')})
+                    mat['lektura_slug'] = slug
+                    R['lektury']['nowe'] += 1
+                    R.setdefault('lektury_mp3', []).append({'znaki': znaki, 'miesci_sie_w_10k_darmowych': znaki <= 10000})
+                else:
+                    R['lektury']['bez_tekstu_nie_do_czytnika'] += 1
                 znane_pdf.append(Znany(rel, mat['path'], item['md5'], len(surowe), inf['strony'], inf['slowa'], {nazwa_norm(nazwa)}))
                 P['material'] += not praca
             if praca:
@@ -1000,6 +1173,8 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
            'materialy': [p for p in czeka if p['rodzaj'] == 'material_pdf'],
            'prace_domowe': [p for p in czeka if p['rodzaj'] == 'praca_domowa'],
            'linki': [p for p in czeka if p['rodzaj'] == 'link'],
+           'lektury': [p for p in czeka if p['rodzaj'] == 'lektura'],
+           'podmiany_ocr9': [p for p in czeka if p['rodzaj'] == 'podmiana_ocr9'],
            'propozycje_zajec': sorted(d.isoformat() for d in propozycje)}
     paczka.mkdir(parents=True, exist_ok=True)
     zapisz_atomowo(paczka / 'manifest.json', man)
@@ -1024,12 +1199,17 @@ def _pl_data(ts: str) -> str:
     return dt.datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone(ZoneInfo('Europe/Warsaw')).date().isoformat()
 
 
-def wgraj(prywatne: Path, ref: str) -> dict:
+def wgraj(prywatne: Path, ref: str, podmien=None) -> dict:
     """Wgrywa paczkę do Supabase GRUPY tym samym mechanizmem co `wgraj_archiwum.py` (klucz serwisowy pobierany z
     Management API tylko do pamięci). Idempotentnie: plik bez nadpisywania (x-upsert: false), wiersz tylko gdy nie ma
     wiersza z tą ścieżką / adresem / parą (zajęcia, materiał). Zajęć NIE tworzy — brak zajęć = propozycja w paczce."""
-    sys.path.insert(0, str(Path(__file__).parent))
     import mimetypes
+    import os
+    import subprocess
+    if not os.environ.get('TERAPIA_SUPABASE_TOKEN'):   # jak skrypty okna: token z sejfu, tylko w pamięci procesu
+        os.environ['TERAPIA_SUPABASE_TOKEN'] = subprocess.run(['rrv', 'get', 'TERAPIA_SUPABASE_TOKEN'], capture_output=True,
+                                                              text=True).stdout.strip()
+    sys.path.insert(0, str(Path(__file__).parent))
     import wgraj_archiwum as w
 
     wa = prywatne / 'whatsapp'
@@ -1055,23 +1235,40 @@ def wgraj(prywatne: Path, ref: str) -> dict:
         mime = mimetypes.guess_type(src.name)[0] or 'application/octet-stream'
         st, _ = w._http('POST', f'{pr.url}/storage/v1/object/{w.BUCKET}/{urllib.parse.quote(item["path"])}',
                         pr._h({'Content-Type': mime, 'x-upsert': 'false'}), src.read_bytes())
-        return st in (200, 201, 409)  # 409 = już jest (poprzedni bieg przerwany po wgraniu pliku)
+        # 409 (albo 400 „Duplicate”) = już jest — poprzedni bieg przerwany po wgraniu pliku
+        return st in (200, 201, 409) or (st == 400 and 'uplicate' in str(_))
 
     zaj: dict[str, str] = {}
     for m in get('meetings?select=id,starts_at'):
         zaj.setdefault(_pl_data(m['starts_at']), m['id'])
+    # daty zajęć z BAZY (przeniesione/odwołane się zgadzają) — przelicz przypisanie od chwili wysłania
+    hz = Harmonogram(daty=sorted(dt.date.fromisoformat(d) for d in zaj))
+    for klucz, dni in (('zdjecia_zajec', 35), ('materialy', 35), ('lektury', 35), ('linki', 6), ('prace_domowe', 35)):
+        for it in man.get(klucz, []):
+            if not it.get('wyslano'):
+                continue
+            d = hz.zajecia_na_lub_przed(dt.datetime.fromisoformat(it['wyslano']), dni=dni)
+            if klucz == 'prace_domowe':
+                n = hz.nastepne(d) if d else None
+                it['given'], it['due'] = (d.isoformat() if d else None), (n.isoformat() if n else None)
+                it['status'] = 'w_paczce' if d and n else it['status']
+            else:
+                it['data_zajec'] = d.isoformat() if d else None
     mat_path = {r['path']: r['id'] for r in get('materials?select=id,path,url') if r.get('path')}
     mat_url = {r['url'] for r in get('materials?select=url') if r.get('url')}
     zdj = {r['path'] for r in get('meeting_photos?select=path')}
     prace = get('homework?select=given_meeting,title,material_id,archive_item_id')
     lektury = {r['slug']: r['id'] for r in get('archive_items?select=id,slug') if r.get('slug')}
 
-    def praca_jest(g: str, tytul: str, mid: str | None, aid: str | None) -> bool:
-        """Przed utworzeniem pracy: czy te zajęcia (given_meeting) już mają pracę o tym tytule / materiale / lekturze."""
+    def praca_jest(g: str, tytul: str, mid: str | None, aid: str | None, material_juz_byl: bool = False) -> bool:
+        """Przed utworzeniem pracy: czy te zajęcia (given_meeting) już mają pracę o tym tytule / materiale / lekturze.
+        PDF, który JUŻ był w aplikacji (duplikat), wgrał ktoś innym torem — wtedy każda praca tych zajęć = już jest."""
         t = nazwa_norm(tytul.split(':', 1)[-1])
         for r in prace:
             if r['given_meeting'] != g:
                 continue
+            if material_juz_byl:
+                return True
             if (mid and r.get('material_id') == mid) or (aid and r.get('archive_item_id') == aid) \
                     or (t and nazwa_norm((r.get('title') or '').split(':', 1)[-1]) == t):
                 return True
@@ -1079,8 +1276,8 @@ def wgraj(prywatne: Path, ref: str) -> dict:
 
     W: Counter = Counter()
     brak_zajec: set = set()
-    for klucz in ('zdjecia_zajec', 'materialy', 'prace_domowe', 'linki'):   # już wgrane w poprzednim biegu — pomiń
-        man[klucz] = [it for it in man[klucz] if poz.get(it['id'], it)['status'] != 'wgrane']
+    for klucz in ('zdjecia_zajec', 'materialy', 'lektury', 'prace_domowe', 'linki', 'podmiany_ocr9'):   # już wgrane w poprzednim biegu — pomiń
+        man[klucz] = [it for it in man.get(klucz, []) if poz.get(it['id'], it)['status'] != 'wgrane']
 
     def koniec(item: dict, status: str = 'wgrane') -> None:
         poz[item['id']]['status'] = status
@@ -1104,6 +1301,19 @@ def wgraj(prywatne: Path, ref: str) -> dict:
             if mid:
                 mat_path[it['path']] = mid
                 koniec(it)
+    for it in man.get('lektury', []):
+        if it['slug'] in lektury:
+            koniec(it, 'juz_w_aplikacji')
+            continue
+        mpath = it['material_path']
+        row = {'slug': it['slug'], 'kind': 'lektura', 'category': 'zajecia', 'title': it['title'][:200],
+               'note': 'Wersja do czytania z lektorem; oryginał (PDF) w Materiałach.', 'body': it['body'],
+               'files': [{'path': mpath, 'name': Path(mpath).name, 'size': it.get('bajty_pdf') or 0}],
+               'source_date': (it.get('wyslano') or '')[:10] or None, 'meeting_id': zaj.get(it.get('data_zajec') or '')}
+        aid = insert('archive_items', row)
+        if aid:
+            lektury[it['slug']] = aid
+            koniec(it)
     for it in man['prace_domowe']:
         if it['status'] != 'w_paczce':
             continue
@@ -1111,11 +1321,12 @@ def wgraj(prywatne: Path, ref: str) -> dict:
         mpath = it['material'].get('path') or ''
         mid = mat_path.get(mpath)
         m_lek = re.match(r'^admin/archiwum/lektury/([^/]+)/', mpath)
-        aid = lektury.get(m_lek.group(1)) if m_lek else None
+        aid = lektury.get(m_lek.group(1)) if m_lek else lektury.get(it['material'].get('lektura_slug') or '')
         if not (g and d):
             brak_zajec.update(x for x in (it['given'], it['due']) if x and x not in zaj)
+            W['praca_domowa_czeka_na_nastepne_zajecia'] += bool(g and not d)
             continue
-        if praca_jest(g, it['title'], mid, aid):
+        if praca_jest(g, it['title'], mid, aid, bool(it['material'].get('istniejacy'))):
             koniec(it, 'juz_w_aplikacji')
             continue
         row = {'given_meeting': g, 'due_meeting': d, 'title': it['title'], 'description': 'Z grupy WhatsApp.',
@@ -1128,10 +1339,41 @@ def wgraj(prywatne: Path, ref: str) -> dict:
                                                         'url': it['url'], 'meeting_id': zaj.get(it['data_zajec'] or ''),
                                                         'note': it['note'][:2000]}):
             koniec(it)
+    # podmiana materiałów, które są w aplikacji BEZ OCR9 — tym samym torem co lektury (`ocr9_zrodla.py --podmien --zdalnie`;
+    # kopia oryginału zostaje w prywatne/zrodla_ocr9/oryginaly/). Ścieżka nieznana → szukana po md5 wśród PDF-ów materiałów.
+    pdfy_mat = None
+    for it in man.get('podmiany_ocr9', []):
+        sciezka = it.get('storage')
+        if not sciezka:
+            lok = prywatne / it['lokalnie']
+            md5 = hashlib.md5(lok.read_bytes()).hexdigest() if lok.is_file() else ''
+            if pdfy_mat is None:
+                pdfy_mat = [x for x in mat_path if x.lower().endswith('.pdf') and '/wa-' not in x]
+            for kand in pdfy_mat:
+                st, dane = w._http('GET', f'{pr.url}/storage/v1/object/{w.BUCKET}/{urllib.parse.quote(kand)}', pr._h())
+                if st == 200 and isinstance(dane, bytes) and hashlib.md5(dane).hexdigest() == md5:
+                    sciezka = kand
+                    break
+        if not sciezka:
+            W['podmiana_ocr9_nie_znaleziono'] += 1
+            continue
+        if (podmien or _podmien_ocr9)(sciezka, prywatne):
+            koniec(it)
+        else:
+            W['podmiana_ocr9_blad'] += 1
     zapisz_atomowo(paczka / 'pozycje.json', poz)
     zapisz_atomowo(wa / 'rejestr.json', rej)
     zapisz_atomowo(paczka / 'brak_zajec.json', sorted(brak_zajec))
     return {**dict(W), 'brak_zajec_w_bazie': len(brak_zajec)}
+
+
+def _podmien_ocr9(sciezka: str, prywatne: Path) -> bool:
+    import os
+    import subprocess
+    r = subprocess.run([sys.executable, str(Path(__file__).parent / 'ocr9_zrodla.py'), sciezka, '--podmien', '--zdalnie'],
+                       env=dict(os.environ, TERAPIA_PRYWATNE=str(prywatne)), capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', timeout=7200)
+    return r.returncode == 0 and 'podmieniono' in r.stdout
 
 
 # ───────────────────────── CLI ─────────────────────────

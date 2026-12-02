@@ -15,6 +15,8 @@ Użycie:
   python tools/import/ocr9_zrodla.py prywatne/zrodla/<slug>.json            # próba: pobiera + OCR9, nic nie podmienia
   python tools/import/ocr9_zrodla.py prywatne/zrodla/<slug>.json --podmien  # + wgranie *_ocr9.pdf w miejsce oryginału
   python tools/import/ocr9_zrodla.py admin/materials/<uuid>.pdf --podmien   # pojedynczy plik
+  … --zdalnie   OCR9 na komputerze Tomka (GPU, Surya; kanon prowadzącego 02.12) — kopia pod neutralną nazwą na Z:,
+                wynik `<stem>_ocr9_tomek.pdf`, folder na Z: od razu do kosza (`whatsapp_import.ocr9_zdalnie`)
 Zmienna OCR9_DIR (domyślnie C:/BartsGda4/OCR9).
 """
 from __future__ import annotations
@@ -31,7 +33,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 import wgraj_archiwum as w  # noqa: E402
 
 OCR9 = Path(os.environ.get('OCR9_DIR', 'C:/BartsGda4/OCR9'))
-DIR = Path(__file__).resolve().parents[2] / 'prywatne' / 'zrodla_ocr9' / 'oryginaly'
+# TERAPIA_PRYWATNE: folder prywatne/ głównej kopii repo (gdy skrypt biegnie z worktree, gdzie prywatne/ nie ma)
+DIR = Path(os.environ.get('TERAPIA_PRYWATNE') or Path(__file__).resolve().parents[2] / 'prywatne') / 'zrodla_ocr9' / 'oryginaly'
 
 
 def tekst_stron(pdf: Path) -> list[int]:
@@ -43,6 +46,7 @@ def tekst_stron(pdf: Path) -> list[int]:
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     podmien = '--podmien' in sys.argv
+    zdalnie = '--zdalnie' in sys.argv
     sciezki: list[str] = []
     obroc: dict[str, dict] = {}
     for a in args:
@@ -75,7 +79,11 @@ def main() -> None:
                     for n, kat in obroc[sp].items():
                         d[int(n) - 1].set_rotation((d[int(n) - 1].rotation + int(kat)) % 360)
                     d.save(wejscie)
-        wynik = wejscie.with_name(wejscie.stem + '_ocr9.pdf')
+        wynik = wejscie.with_name(wejscie.stem + ('_ocr9_tomek.pdf' if zdalnie else '_ocr9.pdf'))
+        if zdalnie and not wynik.exists():
+            import whatsapp_import as wi
+            if not wi.ocr9_zdalnie(wejscie):
+                sys.exit(f'OCR9 (Tomek) nie dał {wynik.name}')
         if not wynik.exists():
             r = subprocess.run([sys.executable, 'cli_mill.py', '--file', str(wejscie), '--local', '--force', '--force-ocr', '--no-chroma'],
                                cwd=OCR9, capture_output=True, text=True, encoding='utf-8', errors='replace')

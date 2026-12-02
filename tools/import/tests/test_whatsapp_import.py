@@ -16,6 +16,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import whatsapp_import as wi  # noqa: E402
 
+import os  # noqa: E402
+os.environ['TERAPIA_SUPABASE_TOKEN'] = 'atrapa'   # testy nigdy nie sięgają do sejfu ani do żywej bazy
+
 PROW = '+48 100 000 001'      # „prowadząca” (najwięcej PDF-ów)
 OSOBA = '+48 100 000 002'
 OSOBA2 = '+48 100 000 003'
@@ -217,10 +220,13 @@ class TestImport(Wspolne):
         W, Z, P, L = r['wiadomosci'], r['zdjecia'], r['pdf'], r['linki']
         self.assertEqual(W['poza_zakresem'], 2)
         self.assertEqual(W['usuniete_pominiete'], 1)
-        self.assertEqual(Z['do_zajec'], 1)                 # tablica 03.11
+        self.assertEqual(Z['do_zajec'], 3)                 # 03.11 + piątek 06.11 → najbliższe poprzednie (03.11)
         self.assertEqual(Z['duplikat_w_eksporcie'], 1)     # ten sam obraz od drugiej osoby
-        self.assertEqual(Z['do_decyzji'], 2)               # piątek
+        self.assertEqual(Z.get('do_decyzji', 0), 0)
+        self.assertEqual(r['zdjecia_per_zajecia'], {'2026-11-03': 3})
         self.assertEqual(Z['gps_usuniety'], 4)
+        self.assertEqual(P.get('istniejacy_juz_ocr9', 0), 0)
+        self.assertEqual(P['istniejacy_do_podmiany_ocr9'], 1)   # oryginał bez `_ocr9.pdf` obok → plan podmiany
         self.assertEqual(P['praca_domowa'], 2)
         self.assertEqual(P['duplikat_md5'], 1)             # kopia oryginału sprzed OCR9
         self.assertEqual(r['filmy']['pominiete_swiadomie'], 1)
@@ -275,7 +281,7 @@ class TestImport(Wspolne):
         (self.pryw / 'stare.jpg').write_bytes(jpeg((200, 30, 30), gps=False))   # inne bajty, ten sam obraz
         r = self.bieg(LINIE_1)
         self.assertEqual(r['zdjecia'].get('duplikat_istniejacy_podobny', 0) + r['zdjecia'].get('duplikat_istniejacy_md5', 0), 1)
-        self.assertEqual(r['zdjecia'].get('do_zajec', 0), 0)
+        self.assertEqual(r['zdjecia'].get('do_zajec', 0), 2)
 
     def test_nic_z_tresci_w_raporcie(self):
         r = self.bieg(LINIE_1)
@@ -352,20 +358,22 @@ class TestNazwyNfdIWgrywanie(Wspolne):
         stare = (w._http, w.secret_key)
         w._http, w.secret_key = http, (lambda ref: 'atrapa')
         try:
-            r1 = wi.wgraj(self.pryw, 'atrapa')
+            r1 = wi.wgraj(self.pryw, 'atrapa', podmien=lambda sc, pr: True)
             n1 = {k: len(v) for k, v in baza.items()}
-            r2 = wi.wgraj(self.pryw, 'atrapa')
+            r2 = wi.wgraj(self.pryw, 'atrapa', podmien=lambda sc, pr: True)
         finally:
             w._http, w.secret_key = stare
-        self.assertEqual(n1['meeting_photos'], 1)
+        self.assertEqual(n1['meeting_photos'], 3)
         self.assertEqual(n1['homework'], 1)                     # 03.11 → 10.11; druga praca (24.11) czeka na zajęcia
         self.assertEqual(n1['materials'], 2 + 1)                # 2 PDF prac + 1 link
         self.assertEqual({k: len(v) for k, v in baza.items()}, n1)   # drugi bieg: nic nowego
-        self.assertGreaterEqual(r1['brak_zajec_w_bazie'], 1)
-        self.assertEqual(sum(v for k, v in r2.items() if k != 'brak_zajec_w_bazie'), 0)
+        self.assertEqual(r1['praca_domowa_czeka_na_nastepne_zajecia'], 1)   # 24.11 → 10.11 (z bazy), brak następnych
+        self.assertEqual(sum(v for k, v in r2.items() if k not in ('brak_zajec_w_bazie', 'praca_domowa_czeka_na_nastepne_zajecia')), 0)
         hw = baza['homework'][0]
         self.assertEqual((hw['given_meeting'], hw['due_meeting']), ('m1', 'm2'))
         self.assertTrue(hw['material_id'].startswith('materials-'))
+        self.assertTrue(hw['archive_item_id'].startswith('archive_items-'))   # wersja w czytniku
+        self.assertEqual(n1['archive_items'], 2)
 
 
 class TestOcr9(Wspolne):
@@ -445,8 +453,75 @@ class TestJuzWAplikacji(Wspolne):
         stare = (w._http, w.secret_key)
         w._http, w.secret_key = http, (lambda ref: 'atrapa')
         try:
-            r = wi.wgraj(self.pryw, 'atrapa')
+            r = wi.wgraj(self.pryw, 'atrapa', podmien=lambda sc, pr: True)
         finally:
             w._http, w.secret_key = stare
         self.assertEqual(len(baza['homework']), 2)                # „lektura” była (po tytule) — dodana tylko „inna”
         self.assertEqual(r['praca_domowa_juz_w_aplikacji'], 1)
+
+
+
+def pdf_z_ukladem(strony: list[list[tuple[str, float, bool]]]) -> bytes:
+    """PDF z liniami (tekst, rozmiar, pogrubiona) — do testu wersji czytnika."""
+    import fitz
+    d = fitz.open()
+    for linie in strony:
+        p = d.new_page()
+        y = 60
+        for tekst, roz, bold in linie:
+            p.insert_text((50, y), tekst, fontsize=roz, fontname='hebo' if bold else 'helv')
+            y += roz + 8
+    out = d.tobytes()
+    d.close()
+    return out
+
+
+class TestCzytnik(unittest.TestCase):
+    def test_lektura_z_pdf(self):
+        stopka = ('Poradnik grupy testowej www.przyklad.pl', 8, False)
+        data = pdf_z_ukladem([
+            [('PIERWSZY ROZDZIAL', 18, True), ('Zwykly akapit tekstu o oddychaniu i spokoju w trudnych', 11, False),
+             ('chwilach dnia codziennego.', 11, False), ('1', 9, False), stopka],
+            [('Drugi rozdzial', 18, True), ('- pierwszy punkt listy', 11, False), ('- drugi punkt listy', 11, False),
+             ('Strona 2 z 2', 9, False), stopka],
+        ])
+        sek, znaki = wi.lektura_z_pdf(data, 'Tytul')
+        self.assertEqual([x['title'] for x in sek], ['Pierwszy rozdzial', 'Drugi rozdzial'])
+        tekst = json.dumps(sek, ensure_ascii=False)
+        for zakazane in ('www.', 'Poradnik grupy', 'Strona 2', '"1"', 'ROZDZIAL'):
+            self.assertNotIn(zakazane, tekst)
+        self.assertEqual(sek[1]['blocks'][0], {'t': 'ul', 'items': ['pierwszy punkt listy', 'drugi punkt listy']})
+        self.assertGreater(znaki, 50)
+
+    def test_wersaliki_w_srodku_zdania(self):
+        self.assertEqual(wi._zdanie('To jest BARDZO ważne. UWAGA na DDA'), 'To jest bardzo ważne. Uwaga na DDA')
+
+    def test_slug(self):
+        self.assertRegex(wi.slug_lektury('Ćwiczenie: ŁAGODNOŚĆ (1)', 'abcdef123'), r'^[a-z0-9-]{1,80}$')
+
+
+class TestCzytnikIPodmiana(Wspolne):
+    def test_nowy_pdf_dostaje_lekture_a_praca_wskazuje_obie(self):
+        r = self.bieg(LINIE_1)
+        self.assertEqual(r['lektury']['nowe'], 2)
+        self.assertEqual(len(r['lektury_mp3']), 2)
+        man = json.loads((self.pryw / 'whatsapp' / 'paczka' / 'manifest.json').read_text(encoding='utf-8'))
+        sl = {x['slug'] for x in man['lektury']}
+        for hw in man['prace_domowe']:
+            if not hw['material'].get('istniejacy'):
+                self.assertIn(hw['material']['lektura_slug'], sl)
+        self.assertEqual(len(man['podmiany_ocr9']), 1)
+        self.assertIn('--podmien --zdalnie', man['podmiany_ocr9'][0]['polecenie'])
+
+    def test_istniejacy_po_ocr9_bez_podmiany(self):
+        orig = self.pryw / 'zrodla_ocr9' / 'oryginaly'
+        (orig / '11111111-2222-4333-8444-555555555555_ocr9.pdf').write_bytes(pdf(TEKST_A + ' x'))
+        r = self.bieg(LINIE_1)
+        self.assertEqual(r['pdf']['istniejacy_juz_ocr9'], 1)
+        self.assertEqual(r['pdf'].get('istniejacy_do_podmiany_ocr9', 0), 0)
+
+    def test_odwolane_zajecia_i_wgranie_lektury(self):
+        (self.pryw / 'whatsapp' / 'konfig.json').write_text(json.dumps({'zajecia': {'odwolane': ['2026-11-03']}}), encoding='utf-8')
+        r = self.bieg(LINIE_1)
+        self.assertNotIn('2026-11-03', r['zdjecia_per_zajecia'])   # odwołane → najbliższe wcześniejsze (27.10)
+        self.assertEqual(r['zdjecia_per_zajecia'].get('2026-10-27'), 3)
