@@ -92,11 +92,60 @@ spauzowany — przywrócić projekt w panelu Supabase (konto organizacji grupy).
 Treść (tematy, prace, członkowie) NIE w repo — opis w `prywatne/STAN_DANYCH.md` (lokalnie, w `.gitignore`)
 albo zapytaniem SQL do bazy. Skrót: jedna seria zajęć, czat wyczyszczony 13.10 przed prezentacją dla grupy.
 
+## Wejście numerem telefonu + kod grupy — 0.17.0, gałąź `wejscie-telefon-kod` (NIEWDROŻONE, 02.12.2026)
+
+Opis: D044. Kod ma działać do **wtorku 08.12.2026 włącznie**. Wartość kodu ustawia prowadzący — NIGDY w repo, commitach, testach,
+raportach ani logach (testy używają zmyślonego 12345 i numerów 48 10x… — kierunkowego 10 nie ma w PL).
+
+**Kolejność wdrożenia** (gałąź od `main` 1b44e1a; niezależna od `szyfrowanie-bez-pin`, migracje 0016/0017 w dowolnej kolejności):
+1. Adwersarz (logowanie + RLS = większa zmiana, RULES 19) — `supabase/migrations/0017_wejscie_telefon_kod.sql`, `AuthGate.tsx`,
+   `KodGrupyAdmin.tsx`.
+2. Sprawdzenie ustawień Auth na żywym projekcie (panel Supabase → Authentication; NIE z AI bez zgody):
+   - Providers → Email: włączony; **„Allow new users to sign up” = ON**; **„Confirm email” = OFF** (mailer_autoconfirm, D025) —
+     przy ON rejestracja numerem nie da sesji (front pokaże „napisz do prowadzącej”);
+   - minimalna długość hasła ≤ 8 (front wymaga 8);
+   - Rate limits → „sign-ups and sign-ins” per IP: we wtorek ~20 osób z jednej sieci w kilka minut — sprawdzić limit (domyślnie
+     kilkadziesiąt / 5 min na IP) i w razie czego podnieść na ten dzień;
+   - pgcrypto w schemacie `extensions` (`select extname, extnamespace::regnamespace from pg_extension where extname='pgcrypto'`).
+3. Migracja 0017: najpierw próba w transakcji z `raise exception` (RULES 20), w niej też: `zwolnij_numer` na koncie testowym
+   (DELETE z `auth.users` z funkcji — sprawdzić, że właściciel funkcji ma do tego prawo na żywym), potem na żywo.
+4. Kod + numery: panel Admin → „Wejście numerem telefonu i kodem” (zalecane — kod idzie do bazy raz, jako skrót) albo SQL niżej.
+5. Merge (squash) → Pages → `…/terapia/grupa/version.json` = 0.17.0. Test na żywo numerem testowym prowadzącego (doda go w panelu),
+   potem „Zwolnij” albo usunięcie z listy.
+
+**SQL zapasowy** (edytor SQL Supabase; uwaga: historia edytora zapamiętuje treść zapytania — po użyciu usuń je z historii):
+```sql
+-- kod grupy ważny do wtorku 08.12.2026 włącznie; <KOD> = 5 cyfr, wpisz tylko tutaj
+update public.kod_grupy
+   set hash = extensions.crypt('<KOD>', extensions.gen_salt('bf', 8)), wazny_do = date '2026-12-08', aktywny = true,
+       ustawiony_at = now(), ustawil = 'SQL', wylaczony_at = null, wylaczony_powod = null
+ where id = 1;
+-- numer na listę: 48 + 9 cyfr, podpis dla admina
+insert into public.phone_invites (phone, label) values ('48XXXXXXXXX', '<imię robocze>') on conflict (phone) do nothing;
+-- stan (bez skrótu)
+select aktywny, wazny_do, wylaczony_powod from public.kod_grupy;
+-- wyłączenie
+update public.kod_grupy set aktywny = false, wylaczony_at = now(), wylaczony_powod = 'wyłączony SQL-em' where id = 1;
+```
+
+**Scalanie z `szyfrowanie-bez-pin` (0.16.0, D042/D043)** — spodziewane konflikty: `frontend/package.json` (wersja; skrypt `test`
+identyczny), `supabase/tests/package.json` (dodany w obu — weź wersję z `run_all.mjs`, uruchamia wszystkie `NNNN_pglite.mjs`),
+`AuthGate.tsx` (`signOut` i `onAuthStateChange` — zachować oba: `vaultSignOut()` + `kodDoWyslania = null` / `setCodeMsg`),
+`.ai/*.md` (dopisać oba wpisy). Wersje: jeśli szyfrowanie wyjdzie PO tej gałęzi — podbić je na 0.18.0 (wersja nie może się cofać).
+
+**Podgląd demo:** `…/terapia/?podglad=wejscie` (zmyślony kod 12345 na ekranie, nic się nie zapisuje). Test:
+`python frontend/tests/flow_wejscie.py --url http://127.0.0.1:<port>/ --out <katalog>` na `frontend/dist` (base `./`).
+Testy bazy: `cd supabase/tests && npm install && npm test`.
+
+**Otwarte po wdrożeniu:** (a) Google bez zaproszenia nie wchodzi kodem (D044 p. 4) — gdyby prowadzący chciał inaczej, to jedna gałąź
+w `dolacz_kodem`; (b) rejestracja na zajęty numer mówi „konto istnieje” (D044, znane ryzyko); (c) po terminie kodu osoby z listy
+wpuszcza admin ręcznie („Czekają na wpuszczenie”).
+
 ## Jak zaprosić osoby (najczęstsza prośba)
 
 Prowadzący podaje listę „e-mail + imię” → wpis do `public.invites` (panel Admin → „Dodaj osobę” albo SQL przez
-Management API). Osoba loguje się **Google** na ten adres → wchodzi od razu z tym imieniem. Bez Gmaila → „Załóż konto”
-(e-mail + hasło) → czeka, admin wpuszcza w panelu Admin.
+Management API). Osoba loguje się **Google** na ten adres → wchodzi od razu z tym imieniem. Bez Gmaila → numer telefonu na liście (panel Admin → „Numery telefonów na liście”) + kod grupy (D044) — wchodzi sam;
+albo „Załóż konto e-mailem” (Logowanie dla orłów) → czeka, admin wpuszcza w panelu Admin.
 Uwagi (adwersarz 13.10): adres w zaproszeniu musi być DOKŁADNIE taki jak w Google (kropki w Gmailu: `jan.kowalski` ≠ `jankowalski`
 → osoba trafi do kolejki, nie wejdzie sama). Osoby czekającej z hasłem na zaproszony adres nie wpuszczać bez potwierdzenia
 poza aplikacją. Kontrola przed rozesłaniem: `b474_migracja.py stan` w oknie AI (admin bez konta = 0, wpuszczeni

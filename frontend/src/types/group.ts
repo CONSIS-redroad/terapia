@@ -17,6 +17,10 @@ export interface Member {
   email?: string; // widzi tylko admin
   /** Faza 2: imię zaproponowane przez uczestnika — czeka na zatwierdzenie admina. */
   pendingName?: string;
+  /** 0017: kto wpuścił — e-mail admina, 'zaproszenie' albo 'kod grupy' (widzi admin). */
+  decidedBy?: string;
+  /** 0017: e-mail kontaktowy konta telefonicznego (widzi admin i sam uczestnik). */
+  contactEmail?: string;
 }
 
 export interface Group {

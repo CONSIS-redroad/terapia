@@ -112,6 +112,15 @@ Możesz też poprosić AI (np. Claude) z otwartym plikiem: „przenieś zajęcia
 3. Klikasz **Wpuść** (albo **Odrzuć**). Dopiero po wpuszczeniu osoba widzi grupę.
 4. Poproś uczestników o zainstalowanie aplikacji i włączenie powiadomień (Ustawienia → Powiadomienia).
 
+**Bez maili — numer telefonu i kod grupy (od 0.17.0):** Admin → „Wejście numerem telefonu i kodem”:
+1. „Numery telefonów na liście” → dopisz numery osób (podpis = imię dla Ciebie). Tylko numer z listy może wejść kodem.
+2. „Kod do grupy” → wpisz 5 cyfr i datę „ważny do” (np. najbliższy wtorek) → „Ustaw nowy kod”. Zapisz kod sobie — strona go
+   potem nie pokaże. Podaj grupie kod na zajęciach (nie w czacie).
+3. Osoba: „Pierwsze logowanie — mam kod od prowadzącej” → numer + kod → własne hasło → imię (e-mail nieobowiązkowy) → wchodzi.
+   Potem loguje się numerem i hasłem (telefon może zapamiętać hasło i wpisywać je po odcisku palca).
+4. Kod sam się wyłącza po wielu błędnych próbach — zobaczysz powód; ustaw nowy. Ktoś zapomniał hasła i nie podał e-maila →
+   „Zwolnij” przy jego numerze (tylko właściciel; usuwa stare konto) — osoba zakłada konto od nowa.
+
 ---
 
 ## Codzienna obsługa (5 minut po zajęciach)

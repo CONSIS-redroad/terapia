@@ -78,10 +78,16 @@ export class SupabaseSource implements GroupDataSource {
       joinedAt: r.joined_at ?? undefined, emoji: r.emoji ?? undefined, color: r.color ?? undefined,
       photo: r.photo_url ?? undefined, about: r.about || undefined, email: r.email ?? undefined,
     }));
-    // admin: propozycje zmiany imienia (kolumna pending_name widoczna tylko dla admina przez RLS tabeli members)
-    const pn = await sb().from('members').select('id,pending_name').not('pending_name', 'is', null);
-    if (!pn.error && pn.data) for (const r of pn.data as Array<{ id: string; pending_name: string }>) {
-      const m = list.find(x => x.id === r.id); if (m) m.pendingName = r.pending_name;
+    // admin: propozycje zmiany imienia, kto wpuścił (np. „kod grupy”) i e-mail kontaktowy — wiersze members widzi tylko admin
+    // (RLS; uczestnik dostaje wyłącznie swój). Bez kolumn 0017 (baza sprzed migracji) — zapytanie zapasowe jak dotąd.
+    type Row = { id: string; pending_name: string | null; decided_by?: string | null; kontakt_email?: string | null };
+    let pn: { error: unknown; data: unknown } = await sb().from('members').select('id,pending_name,decided_by,kontakt_email');
+    if (pn.error) pn = await sb().from('members').select('id,pending_name').not('pending_name', 'is', null);
+    if (!pn.error && pn.data) for (const r of pn.data as Row[]) {
+      const m = list.find(x => x.id === r.id); if (!m) continue;
+      if (r.pending_name) m.pendingName = r.pending_name;
+      if (r.decided_by) m.decidedBy = r.decided_by;
+      if (r.kontakt_email) m.contactEmail = r.kontakt_email;
     }
     // admin widzi też zaproszenia osób, które jeszcze się nie zalogowały
     const inv = await sb().from('invites').select('email,name,invited_at');

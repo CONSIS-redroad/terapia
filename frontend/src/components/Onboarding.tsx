@@ -19,12 +19,26 @@ export function validateFirstName(raw: string): string | null {
 const btnPrimary = 'tap inline-flex items-center justify-center gap-2 rounded-xl px-5 text-base font-semibold border bg-sky-500/20 border-sky-400/30 text-acc hover:bg-sky-500/30 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed';
 const btnGhost = 'tap inline-flex items-center justify-center gap-2 rounded-xl px-4 text-base font-semibold text-mut hover:text-fg hover:bg-surf2 cursor-pointer';
 
-export const Onboarding: React.FC<{ initialName: string; onDone: (firstName: string) => void }> = ({ initialName, onDone }) => {
+/** Zwraca komunikat błędu albo null; pusty = OK (e-mail kontaktowy jest nieobowiązkowy). */
+export function validateContactEmail(raw: string): string | null {
+  const v = raw.trim();
+  if (!v) return null;
+  return v.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? null : 'Sprawdź adres e-mail albo zostaw pole puste.';
+}
+
+export const Onboarding: React.FC<{
+  initialName: string;
+  /** Konto telefoniczne (D044): zapytaj o nieobowiązkowy e-mail do pomocy z hasłem. */
+  askContactEmail?: boolean;
+  onDone: (firstName: string, contactEmail?: string) => void;
+}> = ({ initialName, askContactEmail, onDone }) => {
   const [step, setStep] = useState<Step>('welcome');
   const [name, setName] = useState(initialName.trim().toLocaleLowerCase('pl-PL') === 'gość' ? '' : initialName);
   const [touched, setTouched] = useState(false);
   const [agree, setAgree] = useState(false);
+  const [contact, setContact] = useState('');
   const nameErr = validateFirstName(name);
+  const contactErr = askContactEmail ? validateContactEmail(contact) : null;
   const stepNo = step === 'welcome' ? 1 : step === 'name' ? 2 : 3;
 
   return (
@@ -58,7 +72,7 @@ export const Onboarding: React.FC<{ initialName: string; onDone: (firstName: str
 
         {step === 'name' && (
           <form className="px-5 pb-5 space-y-4 overflow-y-auto"
-            onSubmit={e => { e.preventDefault(); setTouched(true); if (!nameErr) setStep('rules'); }}>
+            onSubmit={e => { e.preventDefault(); setTouched(true); if (!nameErr && !contactErr) setStep('rules'); }}>
             <h2 id="onb-title" className="text-xl font-bold flex items-center gap-2"><User className="w-5 h-5 text-acc" />Jak masz na imię?</h2>
             <div>
               <label htmlFor="onb-name" className="block text-base font-semibold text-fg2 mb-1">
@@ -71,9 +85,23 @@ export const Onboarding: React.FC<{ initialName: string; onDone: (firstName: str
               <p id="onb-name-hint" className="mt-1 text-sm text-mut">Tak zobaczy Cię grupa; może być zdrobnienie.</p>
               {touched && nameErr && <p className="mt-1 text-sm text-bad" role="alert">{nameErr}</p>}
             </div>
+            {askContactEmail && (
+              <div>
+                <label htmlFor="onb-email" className="block text-base font-semibold text-fg2 mb-1">
+                  E-mail <span className="text-mut font-normal">(nieobowiązkowy)</span>
+                </label>
+                <input id="onb-email" type="email" inputMode="email" autoComplete="email" maxLength={254}
+                  value={contact} onChange={e => setContact(e.target.value)} aria-describedby="onb-email-hint"
+                  className="tap w-full rounded-xl border border-line bg-surf px-4 py-3 text-lg text-fg outline-none focus:border-sky-400/30 focus:bg-surf2" />
+                <p id="onb-email-hint" className="mt-1 text-sm text-mut">
+                  Widzi go tylko prowadząca — żeby pomóc, gdy zapomnisz hasła. <strong className="text-fg2">Bez e-maila nie pomożemy, jeśli zapomnisz hasło.</strong>
+                </p>
+                {contactErr && <p className="mt-1 text-sm text-bad" role="alert">{contactErr}</p>}
+              </div>
+            )}
             <div className="flex justify-between gap-2 pt-2">
               <button type="button" className={btnGhost} onClick={() => setStep('welcome')}><ArrowLeft className="w-4 h-4" />Wstecz</button>
-              <button type="submit" className={btnPrimary} disabled={!!nameErr}>Dalej<ArrowRight className="w-4 h-4" /></button>
+              <button type="submit" className={btnPrimary} disabled={!!nameErr || !!contactErr}>Dalej<ArrowRight className="w-4 h-4" /></button>
             </div>
           </form>
         )}
@@ -121,7 +149,7 @@ export const Onboarding: React.FC<{ initialName: string; onDone: (firstName: str
               <div className="flex justify-between gap-2">
                 <button type="button" className={btnGhost} onClick={() => setStep('name')}><ArrowLeft className="w-4 h-4" />Wstecz</button>
                 <button type="button" className={btnPrimary} disabled={!agree || !!nameErr}
-                  onClick={() => { if (agree && !nameErr) onDone(name.trim()); }}>
+                  onClick={() => { if (agree && !nameErr) onDone(name.trim(), askContactEmail && contact.trim() ? contact.trim() : undefined); }}>
                   <Check className="w-4 h-4" />Wchodzę
                 </button>
               </div>

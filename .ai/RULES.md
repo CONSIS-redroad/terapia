@@ -14,7 +14,8 @@ Twarde zasady niżej pochodzą od prowadzącego (cytaty w MEMO RedRoad: `domains
 4. Pliki z podglądu/testów z prawdziwą treścią usuwaj po teście.
 
 ## 2. Ludzie, konta, uprawnienia
-5. Każde dołączenie akceptuje admin. Zaproszenie wpuszcza bez kolejki tylko przy logowaniu Google (D033) — nie ufaj samemu e-mailowi.
+5. Każde dołączenie akceptuje admin. Bez kolejki wchodzi tylko: zaproszenie przy logowaniu Google (D033) albo numer telefonu z listy
+   `phone_invites` + dobry, ważny kod grupy (D044, sprawdza wyłącznie baza). Nie ufaj samemu e-mailowi; kodu grupy nigdy w repo/logach.
 6. Imię w grupie zmienia admin; zmiana przez uczestnika to propozycja (`pending_name`). Imiona aktywnych osób są unikalne.
    Przy nowej funkcji szukaj bocznych dróg do tej samej zmiany.
 7. Dwa stopnie admina (D037): kasowanie osób/zajęć/archiwum i konto właściciela — tylko właściciel.

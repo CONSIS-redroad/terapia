@@ -30,6 +30,7 @@ import { NAV_SCREENS } from './config/ui.config';
 import type { Member } from './types/group';
 import { clearProfile, DEFAULT_PROFILE, loadProfile, Profile, publicView, saveProfile } from './services/profile';
 import { useAuth, type MemberRow } from './components/AuthGate';
+import { displayLogin } from './services/phone';
 import { supabaseSource } from './services/groupData';
 
 /** Faza 2: profil z bazy (wiersz members) w kształcie profilu aplikacji. */
@@ -285,7 +286,7 @@ export default function App() {
         </div>
 
         <footer className="pb-8 text-center text-xs text-mut2">
-          TERAPIA · wersja {APP_VERSION} ({APP_BUILD.slice(6, 8)}.{APP_BUILD.slice(4, 6)} {APP_BUILD.slice(9, 11)}:{APP_BUILD.slice(11, 13)} UTC) · {live ? <>grupa · <button onClick={() => void auth.signOut()} className="underline cursor-pointer">wyloguj ({auth.email})</button></> : 'faza 0 (demo)'} · <a href={DZIENNICZEK_URL} className="underline">Dzienniczek</a>
+          TERAPIA · wersja {APP_VERSION} ({APP_BUILD.slice(6, 8)}.{APP_BUILD.slice(4, 6)} {APP_BUILD.slice(9, 11)}:{APP_BUILD.slice(11, 13)} UTC) · {live ? <>grupa · <button onClick={() => void auth.signOut()} className="underline cursor-pointer">wyloguj ({displayLogin(auth.email)})</button></> : 'faza 0 (demo)'} · <a href={DZIENNICZEK_URL} className="underline">Dzienniczek</a>
         </footer>
       </main>
       {settingsOpen && (
