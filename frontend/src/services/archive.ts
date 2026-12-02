@@ -1,8 +1,9 @@
 // PATH: src/services/archive.ts | REQ-ID: TERAPIA-ARCHIVE-01
 // Archiwum „Powrót do przeszłości” (ETAP I): treści starej TERAPII — lektury do czytania, PDF-y z zajęć, nagranie lektora.
 // Prawdziwe treści żyją WYŁĄCZNIE w Supabase grupy (tabela archive_items z 0003_archiwum.sql + prywatny bucket group-files).
-// Demo dostaje JEDNĄ zmyśloną lekturę z własnym tekstem — bez prawdziwych plików i bez nagrania.
+// Demo dostaje zmyślone lektury z własnym tekstem — bez prawdziwych plików; „nagranie” demo to syntetyczne tony (public/demo/lektor-demo.wav).
 import { DATA_MODE, FILES_BUCKET, supabase } from './supabaseClient';
+import { parseAudioSync, type SyncPoint } from './audioSync';
 
 export type ArchiveKind = 'lektura' | 'pdf' | 'obraz' | 'audio' | 'wideo_link' | 'link';
 
@@ -70,6 +71,8 @@ export interface ArchiveItem {
   links: ArchiveLink[];
   cover?: string;
   audio?: string;
+  /** dokładne starty bloków w nagraniu (`body.audio_sync`, wariant 2 — D046); brak = podział proporcjonalny do znaków */
+  audioSync?: SyncPoint[];
   gallery: ArchiveImage[];
   files: ArchiveFile[];
   /** źródła do podglądu w czytniku („Źródło”) — skan/PDF, z którego przepisano tekst */
@@ -245,6 +248,7 @@ async function loadFromSupabase(): Promise<ArchiveItem[]> {
     links: links(r.links),
     cover: signed(r.cover_path) || undefined,
     audio: signed(r.audio_path) || undefined,
+    audioSync: parseAudioSync((r.body as Record<string, unknown> | null)?.audio_sync),
     gallery: strs(r.gallery).map(p => ({ url: signed(p), name: p.split('/').pop() ?? '' })).filter(g => g.url),
     files: arr<Record<string, unknown>>(r.files).map(f => {
       const name = str(f.name) || str(f.path).split('/').pop() || 'plik';
@@ -314,6 +318,38 @@ const DEMO: ArchiveItem[] = [{
   // skan pokazowy: strona 1 pliku = okładka, więc „s. 1” druku to 2. strona pliku (jak w prawdziwych skanach)
   zrodla: [{ id: 'demo', name: 'Skan przykładowy (demo)', pdf: '', strony: [1, 2, 3].map(n => `${import.meta.env.BASE_URL}demo/zrodlo-${n}.svg`) }],
   date: '2026-02-15',
+}, {
+  // lektura z „nagraniem” (0.15.1): czytnik podświetla czytany akapit wg czasu nagrania; dźwięk = syntetyczne tony 16 s
+  id: 'demo-lektura-ogrod',
+  kind: 'lektura',
+  category: 'inne',
+  title: 'Ogród po deszczu',
+  author: 'tekst przykładowy (demo)',
+  note: 'Przykładowa lektura z nagraniem — w demo zamiast głosu słychać ciche tony.',
+  lead: 'Krótka przypowieść o ogrodniku, który nauczył się czekać.',
+  sections: [
+    {
+      title: 'Susza',
+      blocks: [
+        { t: 'p', text: 'Ogrodnik codziennie podlewał grządki, nawet gdy ziemia była już mokra. Bał się, że jeśli odpuści jeden dzień, wszystko uschnie.' },
+        { t: 'p', text: 'Rośliny gniły od nadmiaru wody, a on dolewał jeszcze więcej, przekonany, że to wciąż za mało.' },
+      ],
+    },
+    {
+      title: 'Deszcz',
+      blocks: [
+        { t: 'p', text: 'Pewnego dnia przyszła ulewa. Ogrodnik usiadł na ganku i po raz pierwszy tylko patrzył.' },
+        { t: 'ul', items: ['Deszcz robi swoje.', 'Ja mogę odpocząć.'] },
+        { t: 'callout', text: 'Nie wszystko zależy ode mnie' },
+      ],
+    },
+  ],
+  links: [],
+  audio: `${import.meta.env.BASE_URL}demo/lektor-demo.wav`,
+  gallery: [],
+  files: [],
+  zrodla: [],
+  date: '2026-03-01',
 }];
 
 /** Wpisy archiwum: Supabase grupy (podpisane adresy plików, ważne ~1 h) albo zmyślona lektura w demo. */

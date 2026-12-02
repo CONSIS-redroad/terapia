@@ -4,6 +4,11 @@
 > Treści grupy (imiona, notatki, zdjęcia tablicy, skany, PDF z zajęć) NIGDY w repo — leżą w Supabase grupy;
 > pliki robocze od prowadzącego trzymaj w `prywatne/` (w `.gitignore`).
 
+## W toku (gałęzie niewydane)
+
+- `lektor-nagranie` (0.15.1, D046): przycisk Lektor gra MP3 lektury, czytnik podświetla czytany akapit wg czasu nagrania
+  (proporcja znaków + pauzy), stuknięcie w akapit = nagranie od niego; `body.audio_sync` czeka na generator (Whisper u Tomka).
+
 ## Co działa na żywo
 
 - **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.15.0**

@@ -1,5 +1,5 @@
 // PATH: src/components/AudioPlayer.tsx | REQ-ID: TERAPIA-AUDIO-01
-// Odtwarzacz nagrania lektora (ETAP I): graj/pauza, przewijanie, ±15 s, tempo 0,75–1,5,
+// Odtwarzacz nagrania lektora (ETAP I; od 0.15.1 opcjonalnie oddaje czas/sterowanie czytnikowi — D046): graj/pauza, przewijanie, ±15 s, tempo 0,75–1,5,
 // pamięta miejsce per nagranie (localStorage, w try/catch), Media Session (tytuł i przyciski na ekranie blokady).
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, RotateCw } from 'lucide-react';
@@ -21,6 +21,11 @@ function store(key: string, value?: string): string | null {
   return null;
 }
 
+/** Stan nagrania dla czytnika (śledzenie akapitu, D046). */
+export interface AudioState { t: number; dur: number; playing: boolean; ended?: boolean }
+/** Sterowanie z zewnątrz (czytnik: stuknięcie w akapit = przeskok nagrania). */
+export interface AudioControl { seek: (t: number) => void; play: () => void; playing: () => boolean }
+
 export const AudioPlayer: React.FC<{
   src: string;
   /** stały klucz nagrania (np. id lektury) — podpisany adres zmienia się co godzinę, więc nie on jest kluczem */
@@ -28,7 +33,11 @@ export const AudioPlayer: React.FC<{
   title: string;
   artist?: string;
   artwork?: string;
-}> = ({ src, storageKey, title, artist, artwork }) => {
+  /** czas i stan odtwarzania (timeupdate, przewinięcie, graj/pauza) — opcjonalnie, karta lektury go nie używa */
+  onTime?: (s: AudioState) => void;
+  /** uchwyt do przewijania/odtwarzania z zewnątrz — opcjonalnie */
+  control?: React.RefObject<AudioControl | null>;
+}> = ({ src, storageKey, title, artist, artwork, onTime: onTimeCb, control }) => {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -40,6 +49,11 @@ export const AudioPlayer: React.FC<{
   const [err, setErr] = useState('');
   const posKey = `terapia_audio_pos:${storageKey}`;
   const lastSave = useRef(0);
+  const cbRef = useRef(onTimeCb); cbRef.current = onTimeCb;
+  const report = (ended = false) => {
+    const a = ref.current;
+    if (a && cbRef.current) cbRef.current({ t: a.currentTime, dur: a.duration, playing: !a.paused && !a.ended, ended });
+  };
 
   // przywróć miejsce po wczytaniu metadanych
   const onMeta = () => {
@@ -49,12 +63,14 @@ export const AudioPlayer: React.FC<{
     a.playbackRate = rate;
     const saved = Number(store(posKey));
     if (saved > 0 && isFinite(a.duration) && saved < a.duration - 3) { a.currentTime = saved; setTime(saved); }
+    report();
   };
 
   const onTime = () => {
     const a = ref.current;
     if (!a) return;
     setTime(a.currentTime);
+    report();
     const now = Date.now();
     if (now - lastSave.current > 4000) { lastSave.current = now; store(posKey, String(Math.floor(a.currentTime))); }
   };
@@ -66,6 +82,7 @@ export const AudioPlayer: React.FC<{
     a.currentTime = Math.max(0, Math.min(max, t));
     setTime(a.currentTime);
     store(posKey, String(Math.floor(a.currentTime)));
+    report();
   };
   const skip = (d: number) => seek((ref.current?.currentTime ?? 0) + d);
 
@@ -77,6 +94,14 @@ export const AudioPlayer: React.FC<{
       try { await a.play(); } catch { setErr('Nie udało się odtworzyć nagrania. Spróbuj ponownie.'); }
     } else a.pause();
   };
+
+  // uchwyt dla czytnika — przypisywany przy każdym renderze (seek/skip widzą bieżący posKey)
+  if (control) control.current = {
+    seek,
+    play: () => { const a = ref.current; if (a && a.paused) void a.play().catch(() => setErr('Nie udało się odtworzyć nagrania. Spróbuj ponownie.')); },
+    playing: () => !!ref.current && !ref.current.paused && !ref.current.ended,
+  };
+  useEffect(() => () => { if (control) control.current = null; }, [control]);
 
   useEffect(() => {
     if (ref.current) ref.current.playbackRate = rate;
@@ -125,8 +150,9 @@ export const AudioPlayer: React.FC<{
           setPlaying(true);
           // jedno nagranie naraz (to samo nagranie bywa na karcie lektury i w czytniku nad nią)
           document.querySelectorAll('audio').forEach(el => { if (el !== ref.current && !el.paused) el.pause(); });
-        }} onPause={() => setPlaying(false)}
-        onEnded={() => { setPlaying(false); store(posKey, ''); }}
+          report();
+        }} onPause={() => { setPlaying(false); report(); }}
+        onEnded={() => { setPlaying(false); store(posKey, ''); report(true); }}
         onError={() => setErr('Nagranie jest chwilowo niedostępne.')} />
 
       <div className="flex items-center gap-2 min-w-0">
