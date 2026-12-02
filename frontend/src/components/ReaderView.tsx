@@ -9,6 +9,7 @@ import { ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
 import type { ArchiveBlock, ArchiveItem } from '../services/archive';
 import { sectionBlocks } from '../services/archive';
 import { pullReading, pushReading } from '../services/readingSync';
+import { AudioPlayer } from './AudioPlayer';
 import './reader.css';
 
 type Layout = 'gazeta' | 'czytanie';
@@ -348,7 +349,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
           <div className="rd-title"><span className="rd-title-name">{item.title}</span><small>{Math.round(progress * 100)}%<span className="rd-min"> · ok. {minutes} min czytania</span></small></div>
           <button type="button" className="rd-btn" aria-expanded={panel === 'szukaj'} onClick={() => setPanel(p => (p === 'szukaj' ? '' : 'szukaj'))} aria-label="Szukaj w tekście"><Search /><span className="rd-btn-label">Szukaj</span></button>
           {chapters.length > 0 && <button type="button" className="rd-btn" aria-expanded={panel === 'rozdzialy'} onClick={() => setPanel(p => (p === 'rozdzialy' ? '' : 'rozdzialy'))} aria-label="Rozdziały"><List /><span className="rd-btn-label">Rozdziały</span></button>}
-          {tts && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label="Lektor — czytaj na głos"><Headphones /><span className="rd-btn-label">Lektor</span></button>}
+          {(item.audio || tts) && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label={item.audio ? 'Lektor — nagranie' : 'Lektor — czytaj na głos'}><Headphones /><span className="rd-btn-label">Lektor</span></button>}
           {hasSrc && <button type="button" className="rd-btn" onClick={openSource} aria-label="Źródło — skan oryginału w miejscu, które czytasz"><FileText /><span className="rd-btn-label">Źródło</span></button>}
           <button type="button" className="rd-btn" aria-expanded={panel === 'aa'} onClick={() => setPanel(p => (p === 'aa' ? '' : 'aa'))} aria-label="Wielkość tekstu"><Type /><span className="rd-btn-label">Tekst</span></button>
           <button type="button" className="rd-btn" onClick={() => setL(layout === 'gazeta' ? 'czytanie' : 'gazeta')}
@@ -378,7 +379,13 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
             ))}
           </ol>
         </div>
-        <div className="rd-pop" hidden={panel !== 'lektor'}>
+        {/* Jest nagranie (np. ElevenLabs) → lektorem jest NAGRANIE, bez syntezy przeglądarki (Bartek 02.12: „dwie możliwości — lektor i mp3”) */}
+        {item.audio && (
+          <div className="rd-pop" hidden={panel !== 'lektor'}>
+            <AudioPlayer src={item.audio} storageKey={item.id} title={item.title} artist={item.author} artwork={item.cover} />
+          </div>
+        )}
+        <div className="rd-pop" hidden={panel !== 'lektor' || !!item.audio}>
           <div className="rd-say-row">
             {speaking === 'play'
               ? <button type="button" className="rd-btn rd-btn-main" onClick={pause}><Pause />Pauza</button>

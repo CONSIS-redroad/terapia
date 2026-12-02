@@ -121,7 +121,11 @@ export const AudioPlayer: React.FC<{
     <div className="rounded-xl bg-surf border border-line p-3 space-y-2 min-w-0" aria-label={`Nagranie: ${title}`}>
       <audio ref={ref} src={src} preload="metadata"
         onLoadedMetadata={onMeta} onTimeUpdate={onTime}
-        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+        onPlay={() => {
+          setPlaying(true);
+          // jedno nagranie naraz (to samo nagranie bywa na karcie lektury i w czytniku nad nią)
+          document.querySelectorAll('audio').forEach(el => { if (el !== ref.current && !el.paused) el.pause(); });
+        }} onPause={() => setPlaying(false)}
         onEnded={() => { setPlaying(false); store(posKey, ''); }}
         onError={() => setErr('Nagranie jest chwilowo niedostępne.')} />
 
