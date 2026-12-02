@@ -70,6 +70,13 @@ więc dwa wydania pod rząd potrafią „mignąć” użytkownikowi w trakcie kl
 `tools/alina_supabase_keepalive.py` w workspace RedRoad (schtask `RedRoad-Alina-Keepalive`, 09:17). Gdy mimo to
 spauzowany — przywrócić projekt w panelu Supabase (konto organizacji grupy).
 
+## Import z WhatsAppa (D045, 02.12)
+
+Eksport grupy (ZIP z multimediami) → `prywatne/whatsapp/zip/` → `python tools/import/whatsapp_import.py` (suchy bieg: paczka
+`prywatne/whatsapp/paczka/` + `raport.json`, same liczby) → przejrzeć `paczka/do_decyzji/` (zdjęcia bez zajęć), opisy linków
+`opis_do_przejrzenia`, `propozycje_zajec` → wgranie TYLKO na słowo prowadzącego: `--wgraj --zgoda-prowadzacego`. Kolejny eksport =
+ten sam przebieg, dochodzi tylko nowe (rejestr `prywatne/whatsapp/rejestr.json`). Szczegóły: `supabase/import/README.md § WhatsApp`.
+
 ## Stan danych grupy
 
 Treść (tematy, prace, członkowie) NIE w repo — opis w `prywatne/STAN_DANYCH.md` (lokalnie, w `.gitignore`)

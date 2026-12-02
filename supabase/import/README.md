@@ -62,3 +62,48 @@ Czytnik w Archiwum (`frontend/src/components/ReaderView.tsx`) czyta `body` w tym
 **Na urządzeniu (localStorage, try/catch):** `rr_czytnik_v1` — miejsce czytania `{ <id wpisu>: {p: 0…1, at} }` (max 100, zapis tylko po przewinięciu);
 `rr_czytnik_uklad_v1` — `gazeta` | `czytanie`; `rr_czytnik_rozmiar_v1` — `0…4`; `rr_czytnik_lektor_v1` — `{voice, rate ∈ 0.8/1/1.2/1.4}`.
 Lektor = Web Speech API przeglądarki (głosy systemu; głosy oznaczone „online” przetwarza ich dostawca).
+
+## WhatsApp — eksport grupy → aplikacja (`tools/import/whatsapp_import.py`, D045)
+
+Narzędzie wielokrotnego użytku: przy kolejnym eksporcie rozpoznaje, co już jest, i dokłada TYLKO nowe. Eksport (ZIP z „Eksportuj czat”
+z multimediami) kładzie się do `prywatne/whatsapp/zip/`. Wszystko lokalnie na MSI (wyjątek: OCR9 PDF-ów na komputerze Tomka, niżej); na ekran idą wyłącznie liczby.
+
+```
+python tools/import/whatsapp_import.py                       # suchy bieg (domyślny): paczka + raport, bez sieci
+python tools/import/whatsapp_import.py --od 2026-09-01       # szerszy zakres (domyślnie ostatnie 2 miesiące)
+python tools/import/whatsapp_import.py --ocr9 brak           # bez uruchamiania OCR9 (tylko gotowe wersje z ocr9/)
+python tools/import/whatsapp_import.py --wgraj --zgoda-prowadzacego   # wgranie — TYLKO na słowo prowadzącego
+```
+
+**Co gdzie trafia** (nie kopia czatu 1:1 — priorytety prowadzącego 02.12):
+
+| Z czatu | Do aplikacji | Reguła |
+|---|---|---|
+| zdjęcie | `meeting_photos` zajęć, ścieżka `admin/zajecia/<data>/wa-<sha>.jpg` | wysłane w dniu zajęć po godz. rozpoczęcia albo do 2 dni później; bez zajęć → `paczka/do_decyzji/` |
+| link | `materials` z `url` (YouTube/Vimeo → `video`/`film`, podcasty → `audio`/`podcast`, reszta → `link`/`inne`) | duplikat = ten sam znormalizowany adres; zaproszenia WhatsApp, Dysk, spotkania online — pomijane |
+| PDF od prowadzącej | `materials` (PDF) + `homework` (`material_id`, 0013): rozdanie = zajęcia z dnia / poprzednie, termin = następne | prowadząca = klucz (skrót) w `prywatne/whatsapp/konfig.json`, wykryta jako nadawca z największą liczbą PDF-ów |
+| inny PDF | `materials` (PDF, `admin/materials/wa-<sha>.pdf`) | |
+| film mp4 | nic (świadomie pominięty, prowadzący 02.12) | zapamiętany w rejestrze |
+| rozmowa tekstowa | nic (tylko liczona) | propozycja w D045 |
+
+**„Już mamy”** (PDF): md5 (+ rozmiar) → rozmiar + liczba stron → treść (5-gramy słów, ≥ 50 %) → nazwa — wobec lokalnych kopii
+tego, co jest w Storage: oryginały sprzed OCR9 (`prywatne/zrodla_ocr9/`), paczki importu, `prywatne/zrodla/*.json`, opcjonalnie
+`prywatne/whatsapp/znane_storage.json` (`[{name, size, md5}]`). Zdjęcia: md5 albo 256-bitowy dHash (≤ 12 bitów różnicy, ta sama proporcja).
+Duplikat PDF-u od prowadzącej nadal daje pracę domową — wskazuje ISTNIEJĄCY materiał (`material.path`).
+
+**OCR9:** każdy nowy PDF przechodzi przez OCR9 — domyślnie na komputerze Tomka (`--ocr9 zdalnie`, kanon prowadzącego 02.12): kopia pod
+neutralną nazwą `wa-<sha>.pdf` do `Z:/OCR9/_tmp_terapia/`, `cli_mill.py --remote`, wynik `prywatne/whatsapp/ocr9/<stem>_ocr9_tomek.pdf`,
+folder na Z: od razu do kosza `rr-trash` (kosz lokalny `prywatne/_kosz_lokalny`). `--ocr9 lokalnie` = MSI (silnik zapasowy, bez
+autoobrotu), `--ocr9 brak` = tylko gotowe wersje. Gotowa wersja jest rozpoznawana po md5 oryginału leżącego w `ocr9/` (najpierw
+`_ocr9_tomek.pdf`, potem `_ocr9.pdf`; gdy są obie — raport podaje liczby znaków obu). W paczce leży wersja po OCR9 (gdy liczba stron
+się zgadza); `*_do_sprawdzenia` = mało sensownych słów (np. strona bokiem).
+
+**Zdjęcia bez metadanych:** segmenty EXIF/XMP/IPTC (w tym GPS) wycinane bezstratnie; zdjęcie z obrotem w EXIF obracane w pikselach.
+
+**Idempotencja:** `prywatne/whatsapp/rejestr.json` (bez treści — skróty, daty, stany): wiadomość = skrót(minuta + nadawca + treść ze
+wspólnym znacznikiem pliku + nr wystąpienia), plik = sha256, link = znormalizowany adres. Wiadomości sprzed `--od` nie trafiają do
+rejestru (wejdą po poszerzeniu zakresu). Paczka `prywatne/whatsapp/paczka/` narasta (`manifest.json` = wszystko, co czeka;
+`pozycje.json`; `raport.json`; `files/admin/…`; `do_decyzji/`). Wgranie: plik `x-upsert: false`, wiersz tylko gdy nie ma wiersza o tej
+ścieżce / adresie / parze (zajęcia, materiał); **zajęć nie tworzy** — brakujące daty → `paczka/brak_zajec.json`. Klucz serwisowy
+jak w `wgraj_archiwum.py` (z Management API, tylko w pamięci). Opisy linków z wiadomości (bez e-maili, numerów, @wzmianek) są
+oznaczone `opis_do_przejrzenia` — imion automat nie wytnie; `--bez-opisow` = sam podpis z datą.
