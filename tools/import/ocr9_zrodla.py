@@ -9,13 +9,17 @@ strony PDF zgodnie z ruchem wskazówek zegara PRZED OCR9 (bezstratnie, /Rotate).
 
 Bierze PDF-y z `prywatne/zrodla/<slug>.json` (pole `pdf`) albo podane ścieżki Storage.
 Oryginał zostaje w `prywatne/zrodla_ocr9/oryginaly/` (kopia przed podmianą), wynik OCR9 obok (`*_ocr9.pdf`).
-OCR9 lokalnie na MSI (`--local`): dispatch TOMKA nie widzi dysku C: MSI, a treść grupy nie idzie na Z:.
+OCR9 NA KOMPUTERZE TOMKA (GPU, Surya; Bartek 02.12: „OCR9 idzie do Tomka komputera”, kanon MEMO ocr9-batch-zawsze-remote).
+MSI nie ma CUDA — `--local` = silnik zapasowy bez autoobrotu. Dispatch widzi tylko ścieżki Z:, więc plik idzie na chwilę
+do `Z:/OCR9/_inbox/terapia_<losowe>.pdf` (neutralna nazwa), `cli_mill.py --remote`, wynik wraca do `prywatne/`,
+kopie z Z: od razu do rr-trash. `--lokalnie` = awaryjnie, gdy Tomek nie odpowiada.
 
 Użycie:
   python tools/import/ocr9_zrodla.py prywatne/zrodla/<slug>.json            # próba: pobiera + OCR9, nic nie podmienia
   python tools/import/ocr9_zrodla.py prywatne/zrodla/<slug>.json --podmien  # + wgranie *_ocr9.pdf w miejsce oryginału
   python tools/import/ocr9_zrodla.py admin/materials/<uuid>.pdf --podmien   # pojedynczy plik
-Zmienna OCR9_DIR (domyślnie C:/BartsGda4/OCR9).
+  ... --lokalnie                                                             # awaryjnie bez Tomka (gorsza jakość, bez autoobrotu)
+Zmienne: OCR9_DIR (domyślnie C:/BartsGda4/OCR9), OCR9_INBOX (domyślnie Z:/OCR9/_inbox).
 """
 from __future__ import annotations
 
@@ -34,6 +38,35 @@ OCR9 = Path(os.environ.get('OCR9_DIR', 'C:/BartsGda4/OCR9'))
 DIR = Path(__file__).resolve().parents[2] / 'prywatne' / 'zrodla_ocr9' / 'oryginaly'
 
 
+INBOX = Path(os.environ.get('OCR9_INBOX', 'Z:/OCR9/_inbox'))
+
+
+def ocr9(wejscie: Path, wynik: Path, lokalnie: bool) -> None:
+    """OCR9 na Tomku (domyślnie) albo lokalnie (awaryjnie). Wynik ląduje w `wynik`."""
+    if lokalnie:
+        r = subprocess.run([sys.executable, 'cli_mill.py', '--file', str(wejscie), '--local', '--force', '--force-ocr', '--no-chroma'],
+                           cwd=OCR9, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if not wynik.exists():
+            sys.exit(f'OCR9 (lokalnie) nie dał {wynik.name}:\n{(r.stdout + r.stderr)[-1500:]}')
+        return
+    import secrets
+    import shutil
+    INBOX.mkdir(parents=True, exist_ok=True)
+    tmp = INBOX / f'terapia_{secrets.token_hex(6)}.pdf'
+    tmp_wynik = tmp.with_name(tmp.stem + '_ocr9.pdf')
+    shutil.copyfile(wejscie, tmp)
+    try:
+        r = subprocess.run([sys.executable, 'cli_mill.py', '--file', str(tmp), '--remote', '--force', '--force-ocr', '--no-chroma'],
+                           cwd=OCR9, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if not tmp_wynik.exists():
+            sys.exit(f'OCR9 (Tomek) nie dał wyniku — Tomek wyłączony? Awaryjnie: --lokalnie\n{(r.stdout + r.stderr)[-1500:]}')
+        shutil.copyfile(tmp_wynik, wynik)
+    finally:
+        kosz = [str(x) for x in (tmp, tmp_wynik) if x.exists()]
+        if kosz:  # treść grupy nie zostaje na Z: (kosz rr-trash, TTL 14 dni)
+            subprocess.run([sys.executable, 'C:/BartsGda4/rr-trash.py', 'move', *kosz], capture_output=True)
+
+
 def tekst_stron(pdf: Path) -> list[int]:
     import fitz
     with fitz.open(pdf) as d:
@@ -43,6 +76,7 @@ def tekst_stron(pdf: Path) -> list[int]:
 def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     podmien = '--podmien' in sys.argv
+    lokalnie = '--lokalnie' in sys.argv
     sciezki: list[str] = []
     obroc: dict[str, dict] = {}
     for a in args:
@@ -77,10 +111,7 @@ def main() -> None:
                     d.save(wejscie)
         wynik = wejscie.with_name(wejscie.stem + '_ocr9.pdf')
         if not wynik.exists():
-            r = subprocess.run([sys.executable, 'cli_mill.py', '--file', str(wejscie), '--local', '--force', '--force-ocr', '--no-chroma'],
-                               cwd=OCR9, capture_output=True, text=True, encoding='utf-8', errors='replace')
-            if not wynik.exists():
-                sys.exit(f'OCR9 nie dał {wynik.name}:\n{(r.stdout + r.stderr)[-1500:]}')
+            ocr9(wejscie, wynik, lokalnie)
         przed, po = tekst_stron(orig), tekst_stron(wynik)
         puste = [i + 1 for i, n in enumerate(po) if n < 20]
         print(f'{sp}: {len(po)} str., tekst przed {sum(przed)} zn. → po {sum(po)} zn.' + (f', strony bez tekstu: {puste}' if puste else ''))

@@ -28,6 +28,7 @@ Twarde zasady niżej pochodzą od prowadzącego (cytaty w MEMO RedRoad: `domains
     wyróżnienia jako `callout`. Lektor czyta `textContent`, nie `innerText`.
 11. Źródło w czytniku: strona PLIKU ≠ numer z druku („s. 6” to nie 6. strona PDF-a, D041) — `tools/import/zrodla_lektury.py`.
     Każdy skan PDF materiału NAJPIERW przez OCR9 (`tools/import/ocr9_zrodla.py … --podmien`): obraca strony i daje warstwę tekstu — nie obracaj ręcznie (Bartek 19.11).
+    OCR9 ZAWSZE na komputerze Tomka (`--remote`; skrypt sam kopiuje przez `Z:/OCR9/_inbox` i sprząta), nie `--local` na MSI — MSI nie ma CUDA (Bartek 02.12).
 12. Nie pisz, że „nic nie wychodzi z urządzenia” — głosy „(online)” wysyłają tekst do dostawcy.
 
 ## 4. Wygląd i zachowanie (telefon najpierw)

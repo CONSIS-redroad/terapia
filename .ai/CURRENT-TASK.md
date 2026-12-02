@@ -48,7 +48,7 @@ Pytaj tylko, gdy materiały sobie przeczą (np. temat 27.10 — zostawiony pusty
    wyróżnienia jako `callout`; tabelę rozkładaj na listy per kolumna; zdjęcie tablicy może być też blokiem `img` w lekturze.
 4. Źródło do czytnika (przycisk „Źródło”): konfiguracja `prywatne/zrodla/<slug>.json` (wzory: trzy pliki tam) →
    **najpierw OCR9:** `python tools/import/ocr9_zrodla.py prywatne/zrodla/<slug>.json --podmien` (każdy skan PDF materiału —
-   OCR9 sam obraca strony bokiem i daje warstwę tekstu; podmienia PDF w Storage, oryginał zostaje w `prywatne/zrodla_ocr9/`;
+   OCR9 na komputerze Tomka — skrypt sam kopiuje przez `Z:/OCR9/_inbox` i sprząta, `--lokalnie` tylko awaryjnie — obraca strony bokiem i daje warstwę tekstu; podmienia PDF w Storage, oryginał zostaje w `prywatne/zrodla_ocr9/`;
    Bartek 19.11) → `python tools/import/zrodla_lektury.py prywatne/zrodla/<slug>.json` (próba: wypisuje mapę rozdział →
    strona PLIKU; PDF bez tekstu odrzuci), obejrzeć obrazy w `prywatne/zrodla_tmp/`, potem `--wgraj`. Strona pliku ≠ numer z druku.
    Po ponownym wgraniu lektury przez `wgraj_archiwum.py` uruchomić jeszcze raz.
