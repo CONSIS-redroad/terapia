@@ -11,7 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const MIG = f => fs.readFileSync(path.join(HERE, '../migrations', f), 'utf8');
+// CRLF → LF: przy core.autocrlf=true wzorce mutacji (z \n) inaczej by nie pasowały (adwersarz F6)
+const MIG = f => fs.readFileSync(path.join(HERE, '../migrations', f), 'utf8').replace(/\r\n/g, '\n');
 const sql0010 = MIG('0010_zaproszenie_tylko_google.sql');
 const sql0017 = MIG('0017_wejscie_telefon_kod.sql');
 
@@ -20,8 +21,10 @@ const tel = n => `48100000${String(n).padStart(3, '0')}`;
 const mail = n => `tel${tel(n)}@terapia.invalid`;
 const U = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OWN = U(900), ADM2 = U(901), A = U(902), G = U(903), E = U(904);
-// konta telefoniczne: T1 (lista), T1B (drugie konto na ten sam numer), T2 (lista, limit konta), T3 (spoza listy),
-// T5 (lista, imię zajęte), L1..L4 (lista, próg globalny), T1N (nowe konto po zwolnieniu numeru)
+// konta telefoniczne: T1 (lista), T1B (drugie konto na ten sam numer), T2 (lista, limit numeru), T3 (spoza listy),
+// T5 (lista, imię zajęte, potem blokada), L1..L4 (lista, bez prób), T1N (nowe konto po zwolnieniu numeru),
+// N0..N19 (spoza listy, próg globalny). Scenariusze adwersarza S1–S4 (02.12) — oznaczone S1…S4; zmiana e-maila konta
+// (GoTrue updateUser przy autoconfirm) modelowana jako UPDATE auth.users.
 const T1 = U(1), T1B = U(11), T2 = U(2), T3 = U(3), T5 = U(5), T1N = U(12);
 const L = [U(21), U(22), U(23), U(24)];
 
@@ -144,8 +147,9 @@ async function suite(sql17, quiet = false) {
 
   // ── prawa ──
   await x('funkcje 0017: SECURITY DEFINER + search_path=\'\'', `select proname, prosecdef, proconfig from pg_proc where proname in
-      ('dolacz_kodem','zwolnij_numer','kod_grupy_ustaw','kod_grupy_wylacz','kod_grupy_stan','phone_invites_guard','members_guard')`, 'ok',
-    { check: r => r.length === 7 && r.every(z => z.prosecdef && (z.proconfig ?? []).includes('search_path=""')) });
+      ('dolacz_kodem','zwolnij_numer','kod_grupy_ustaw','kod_grupy_wylacz','kod_grupy_stan','phone_invites_guard','members_guard',
+       'members_telefon_blokada','auth_users_telefon_staly')`, 'ok',
+    { check: r => r.length === 9 && r.every(z => z.prosecdef && (z.proconfig ?? []).includes('search_path=""')) });
   await x('prawa: anon NIE wykonuje RPC 0017, authenticated TAK', `select
       bool_or(has_function_privilege('anon', f, 'execute')) anon_any, bool_and(has_function_privilege('authenticated', f, 'execute')) auth_all
     from unnest(array['public.dolacz_kodem(text)','public.zwolnij_numer(text)','public.kod_grupy_ustaw(text,date)',
@@ -158,8 +162,10 @@ async function suite(sql17, quiet = false) {
       has_table_privilege('authenticated','public.kod_grupy','select') ka, has_table_privilege('anon','public.kod_grupy','select') kn,
       has_table_privilege('authenticated','public.kod_grupy_proby','select') pa, has_table_privilege('anon','public.phone_invites','select') ia`, 'ok',
     { check: r => !r[0].ka && !r[0].kn && !r[0].pa && !r[0].ia });
-  await x('wywołania z guardów niedostępne z API', `select has_function_privilege('authenticated','public.phone_invites_guard()','execute') g`, 'ok',
-    { check: r => r[0].g === false });
+  await x('wywołania z guardów niedostępne z API', `select has_function_privilege('authenticated','public.phone_invites_guard()','execute') g,
+      has_function_privilege('authenticated','public.members_telefon_blokada()','execute') b,
+      has_function_privilege('authenticated','public.auth_users_telefon_staly()','execute') a`, 'ok',
+    { check: r => r[0].g === false && r[0].b === false && r[0].a === false });
 
   // ── admin: kod i lista ──
   await x('uczestnik nie ustawia kodu', `select public.kod_grupy_ustaw('${KOD}', ${DZIS_PL} + 6)`, '42501', ALA);
@@ -184,18 +190,30 @@ async function suite(sql17, quiet = false) {
   for (const [id, n, nm] of [[T1, 1, 'Ola'], [T2, 2, 'Ewa'], [T3, 3, 'Obcy'], [T5, 5, 'ala'], [L[0], 21, 'L1'], [L[1], 22, 'L2'], [L[2], 23, 'L3'], [L[3], 24, 'L4']])
     await x(`konto ${nm}: wpis próbuje approved → pending`, `insert into public.members(id, name, status, kontakt_email) values ('${id}', '${nm}', 'approved', ${n === 1 ? `'ola@przyklad.pl'` : 'null'}) returning status`, 'ok',
       { ...T(n), check: r => r[0].status === 'pending' });
-  await x('T1B (drugie konto na numer T1) zakłada wpis', `insert into public.members(id, name) values ('${T1B}', 'Ola2')`, 'ok', T('T1B'));
+  await x('numer przypięty z tokenu przy wpisie (members.telefon)', `select telefon from public.members where id = '${T1}'`, 'ok',
+    { check: r => r[0].telefon === tel(1) });
+  await x('drugie konto na ten sam numer nie założy drugiego członkostwa (unikalny numer)', `insert into public.members(id, name) values ('${T1B}', 'Ola2')`, '23505', T('T1B'));
+  await x('drugie konto bez członkostwa + dobry kod → brak_profilu', DOL(KOD), 'ok', { ...T('T1B'), check: r => J(r).wynik === 'brak_profilu' });
+  await x('uczestnik nie zmieni sobie numeru', `update public.members set telefon = '${tel(9)}' where id = '${T1}' returning telefon`, 'ok',
+    { ...T(1), check: r => r[0].telefon === tel(1) });
+  await x('admin też nie zmieni numeru osoby', `update public.members set telefon = '${tel(9)}' where id = '${T1}' returning telefon`, 'ok',
+    { ...OWNER, check: r => r[0].telefon === tel(1) });
+  await x('adres z przedrostkiem przed „tel…” nie jest numerem', `select public.jwt_telefon() t`, 'ok',
+    { ...as(A, 'x' + mail(31)), check: r => r[0].t === null });
   await x('zły e-mail kontaktowy → odrzucony', `update public.members set kontakt_email = 'bez-malpy' where id = '${T2}'`, '23514', T(2));
   await x('sam nie zmieni sobie statusu', `update public.members set status = 'approved' where id = '${T1}'`, '42501', T(1));
   await x('sam nie dopisze sobie decided_by', `update public.members set decided_by = 'kod grupy' where id = '${T1}' returning decided_by`, 'ok',
     { ...T(1), check: r => r[0].decided_by === null });
+  await x('znacznik kodu bez zgodnej sesji nie wpuszcza (guard: old.id = auth.uid())', `begin; select set_config('terapia.kod_grupy', '${T3}', true);
+      update public.members set status = 'approved' where id = '${T3}'; commit;`, '42501');
 
   // ── dołączanie ──
-  await x('T3 spoza listy + DOBRY kod → nie_pasuje', DOL(KOD), 'ok', { ...T(3), check: r => J(r).wynik === 'nie_pasuje' });
+  const seqT3 = [], seqT2 = [];
+  await x('T3 spoza listy + DOBRY kod → nie_pasuje', DOL(KOD), 'ok', { ...T(3), check: r => { seqT3.push(J(r)); return J(r).wynik === 'nie_pasuje'; } });
   await x('T3 nadal pending', `select status from public.members where id = '${T3}'`, 'ok', { check: r => r[0].status === 'pending' });
   await x('T1 z listy + ZŁY kod → nie_pasuje, zostały 4', DOL(ZLY), 'ok', { ...T(1), check: r => J(r).wynik === 'nie_pasuje' && J(r).pozostalo === 4 });
-  await x('licznik: T1 ma 1 nieudaną próbę z listy, T3 1 spoza', `select member_id, z_listy, trafiony from public.kod_grupy_proby order by id`, 'ok',
-    { check: r => r.length === 2 && r[0].member_id === T3 && !r[0].z_listy && r[1].member_id === T1 && r[1].z_listy && !r[1].trafiony });
+  await x('licznik po NUMERZE: T3 i T1 po 1 nieudanej', `select phone, trafiony from public.kod_grupy_proby order by id`, 'ok',
+    { check: r => r.length === 2 && r[0].phone === tel(3) && r[1].phone === tel(1) && !r[1].trafiony });
   await x('kod po terminie: przestaw na wczoraj', `update public.kod_grupy set wazny_do = ${DZIS_PL} - 1`, 'ok');
   await x('T1 + dobry kod PO TERMINIE → nieaktywny', DOL(KOD), 'ok', { ...T(1), check: r => J(r).wynik === 'nieaktywny' });
   await x('T1 po terminie nadal pending', `select status from public.members where id = '${T1}'`, 'ok', { check: r => r[0].status === 'pending' });
@@ -205,9 +223,6 @@ async function suite(sql17, quiet = false) {
     { check: r => r[0].status === 'approved' && r[0].decided_by === 'kod grupy' });
   await x('numer T1 oznaczony jako użyty', `select used_by, used_at is not null u from public.phone_invites where phone = '${tel(1)}'`, 'ok',
     { check: r => r[0].used_by === T1 && r[0].u });
-  await x('drugie konto na ten sam numer + dobry kod → nie_pasuje', DOL(KOD), 'ok', { ...T('T1B'), check: r => J(r).wynik === 'nie_pasuje' });
-  await x('drugie konto zostaje pending, numer dalej przy T1', `select (select status from public.members where id = '${T1B}') s,
-      (select used_by from public.phone_invites where phone = '${tel(1)}') u`, 'ok', { check: r => r[0].s === 'pending' && r[0].u === T1 });
   await x('wyścig na poziomie bazy: drugie used_by na to samo konto → unikalność', `begin; select set_config('terapia.telefon_sys','on',true);
       update public.phone_invites set used_by = '${T1}' where phone = '${tel(2)}'; commit;`, '23505');
   await x('admin z formularza nie zmieni used_by', `update public.phone_invites set used_by = null, label = 'Ola K.' where phone = '${tel(1)}' returning used_by, label`, 'ok',
@@ -217,36 +232,64 @@ async function suite(sql17, quiet = false) {
   await x('T5 pending, numer przy T5', `select (select status from public.members where id = '${T5}') s, (select used_by from public.phone_invites where phone = '${tel(5)}') u`, 'ok',
     { check: r => r[0].s === 'pending' && r[0].u === T5 });
 
-  // ── limit na konto ──
+  // ── limit na NUMER; numer z listy i spoza listy zachowują się identycznie (F2) ──
   for (let i = 1; i <= 5; i++)
-    await x(`T2 zły kod #${i}`, DOL(ZLY), 'ok', { ...T(2), check: r => J(r).wynik === 'nie_pasuje' && J(r).pozostalo === 5 - i });
-  await x('T2 po 5 błędach + DOBRY kod → zablokowane', DOL(KOD), 'ok', { ...T(2), check: r => J(r).wynik === 'zablokowane' });
+    await x(`T2 (z listy) zły kod #${i}`, DOL(ZLY), 'ok', { ...T(2), check: r => { seqT2.push(J(r)); return J(r).wynik === 'nie_pasuje' && J(r).pozostalo === 5 - i; } });
+  await x('T2 po 5 błędach + DOBRY kod → zablokowane', DOL(KOD), 'ok', { ...T(2), check: r => { seqT2.push(J(r)); return J(r).wynik === 'zablokowane'; } });
   await x('T2 pending', `select status from public.members where id = '${T2}'`, 'ok', { check: r => r[0].status === 'pending' });
-  for (let i = 2; i <= 5; i++) await x(`T3 spoza listy zły #${i}`, DOL(ZLY), 'ok', { ...T(3), check: r => J(r).wynik === 'nie_pasuje' });
-  await x('próby spoza listy NIE wyłączają kodu', `select aktywny from public.kod_grupy`, 'ok', { check: r => r[0].aktywny === true });
+  for (let i = 2; i <= 5; i++) await x(`T3 (spoza listy) zły #${i}`, DOL(ZLY), 'ok', { ...T(3), check: r => { seqT3.push(J(r)); return J(r).wynik === 'nie_pasuje'; } });
+  await x('T3 po 5 + dobry kod → zablokowane', DOL(KOD), 'ok', { ...T(3), check: r => { seqT3.push(J(r)); return J(r).wynik === 'zablokowane'; } });
+  await x('S2: odpowiedzi dla numeru z listy i spoza listy identyczne (bez wyroczni listy)', 'select 1', 'ok',
+    { check: () => seqT2.length === 6 && JSON.stringify(seqT2) === JSON.stringify(seqT3) });
+  await x('S2: stan kodu liczy próby spoza listy tak samo', `select bledne_od_ustawienia b from public.kod_grupy_stan()`, 'ok',
+    { ...ADMIN2, check: r => r[0].b === 11 });
 
-  // ── próg globalny (20 w godzinę z numerów z listy) ──
-  for (let k = 0; k < 4; k++) for (let i = 0; i < (k < 3 ? 4 : 2); i++) await x(`L${k + 1} zły #${i + 1} (próg globalny)`, DOL(ZLY), 'ok', { ...as(L[k], mail(21 + k)), check: r => J(r).wynik === 'nie_pasuje' });
-  await x('po 20 błędach z listy kod wyłączony + powód', `select aktywny, wylaczony_powod from public.kod_grupy`, 'ok',
-    { check: r => r[0].aktywny === false && /godziny/.test(r[0].wylaczony_powod) });
-  await x('L4 dobry kod po wyłączeniu → nieaktywny', DOL(KOD), 'ok', { ...as(L[3], mail(24)), check: r => J(r).wynik === 'nieaktywny' });
+  // ── próg globalny: 100 nieudanych od ustawienia (wszystkie numery liczone tak samo) ──
+  let doWylaczenia = 0;
+  for (let k = 0; k < 20; k++) {
+    const id = U(300 + k), em = mail(400 + k);
+    await db.exec(`insert into auth.users values ('${id}', '${em}')`);
+    await x(`N${k} wpis`, `insert into public.members(id, name) values ('${id}', 'N${k}')`, 'ok', as(id, em));
+    for (let i = 0; i < 5; i++) {
+      const akt = (await db.query(`select aktywny from public.kod_grupy`)).rows[0].aktywny;
+      if (!akt) break;
+      doWylaczenia++;
+      await x(`N${k} zły #${i + 1}`, DOL(ZLY), 'ok', { ...as(id, em), check: r => J(r).wynik === 'nie_pasuje' });
+    }
+  }
+  await x('kod wyłączony dokładnie przy 100. nieudanej próbie + powód', `select aktywny, wylaczony_powod, (select count(*)::int from public.kod_grupy_proby where not trafiony) n
+      from public.kod_grupy`, 'ok', { check: r => r[0].aktywny === false && r[0].n === 100 && doWylaczenia === 89 && /\(100\)/.test(r[0].wylaczony_powod) });
+  await x('po wyłączeniu dobry kod → nieaktywny', DOL(KOD), 'ok', { ...T(5), check: r => J(r).wynik === 'nieaktywny' });
   await x('admin widzi stan (bez skrótu)', `select * from public.kod_grupy_stan()`, 'ok',
-    { ...ADMIN2, check: r => r[0].aktywny === false && r[0].bledne_godzina === 20 && r[0].weszlo_kodem === 1 && !('hash' in r[0]) });
+    { ...ADMIN2, check: r => r[0].aktywny === false && r[0].bledne_od_ustawienia === 100 && r[0].weszlo_kodem === 1 && !('hash' in r[0]) });
 
   // ── Google / e-mail: kod nie dotyczy ──
-  await x('Google bez zaproszenia: wpis → pending', `insert into public.members(id, name) values ('${G}', 'Gosia') returning status`, 'ok',
-    { ...as(G, 'g@gmail.com', '[{"method":"oauth"}]'), check: r => r[0].status === 'pending' });
+  await x('Google bez zaproszenia: wpis → pending, bez numeru', `insert into public.members(id, name) values ('${G}', 'Gosia') returning status, telefon`, 'ok',
+    { ...as(G, 'g@gmail.com', '[{"method":"oauth"}]'), check: r => r[0].status === 'pending' && r[0].telefon === null });
   await x('admin włącza nowy kod', `select public.kod_grupy_ustaw('${KOD}', ${DZIS_PL} + 6)`, 'ok', OWNER);
   await x('Google + dobry kod → nie_dotyczy (wpuszcza zaproszenie albo admin)', DOL(KOD), 'ok',
     { ...as(G, 'g@gmail.com', '[{"method":"oauth"}]'), check: r => J(r).wynik === 'nie_dotyczy' });
   await x('e-mail+hasło: wpis → pending', `insert into public.members(id, name) values ('${E}', 'Edek')`, 'ok', as(E, 'e@x.pl'));
   await x('e-mail+hasło + dobry kod → nie_dotyczy', DOL(KOD), 'ok', { ...as(E, 'e@x.pl'), check: r => J(r).wynik === 'nie_dotyczy' });
-  await x('nowy kod: licznik konta od nowa (T2 może znów próbować)', DOL(ZLY), 'ok', { ...T(2), check: r => J(r).wynik === 'nie_pasuje' && J(r).pozostalo === 4 });
+  await x('nowy kod: licznik numeru od nowa (T2 może znów próbować)', DOL(ZLY), 'ok', { ...T(2), check: r => J(r).wynik === 'nie_pasuje' && J(r).pozostalo === 4 });
+
+  // ── S1/S3: adres konta z numerem stały (model GoTrue updateUser({email}) przy autoconfirm = UPDATE auth.users) ──
+  await x('S1: zmiana adresu Z numeru na inny → odrzucona', `update auth.users set email = 'smiec@x.pl' where id = '${T2}'`, 'Adresu konta z numerem');
+  await x('S3: Google zmienia adres NA numer z listy → odrzucona', `update auth.users set email = '${mail(6)}' where id = '${G}'`, 'Adresu konta z numerem');
+  await x('zwykła zmiana adresu e-mail (bez numeru) działa', `update auth.users set email = 'e2@x.pl' where id = '${E}'`, 'ok');
+
+  // ── S4/F3: blokada konta = blokada numeru ──
+  await x('S4: T5 (numer z listy) zablokowany przez admina', `update public.members set status = 'blocked' where id = '${T5}'`, 'ok', ADMIN2);
+  await x('S4: numer T5 oznaczony na liście jako zablokowany', `select zablokowany from public.phone_invites where phone = '${tel(5)}'`, 'ok',
+    { check: r => r[0].zablokowany === true });
+  await x('S4: zablokowany + dobry kod → brak_dostepu', DOL(KOD), 'ok', { ...T(5), check: r => J(r).wynik === 'brak_dostepu' });
+  await x('S4: „Przywróć” odblokowuje numer', `update public.members set name = 'Ala B.', status = 'approved' where id = '${T5}'; select zablokowany from public.phone_invites where phone = '${tel(5)}'`, 'ok',
+    { ...OWNER, check: r => r[0].zablokowany === false });
 
   // ── widoczność telefonu i e-maila kontaktowego ──
   await x('członek Ala: group_members nie pokazuje adresu (numeru) T1', `select email from public.group_members() where id = '${T1}'`, 'ok',
     { ...ALA, check: r => r.length === 1 && r[0].email === null });
-  await x('członek Ala: wiersz T1 w members niewidoczny (numer, e-mail kontaktowy)', `select kontakt_email from public.members where id = '${T1}'`, 'ok',
+  await x('członek Ala: wiersz T1 w members niewidoczny (numer, e-mail kontaktowy)', `select telefon, kontakt_email from public.members where id = '${T1}'`, 'ok',
     { ...ALA, check: r => r.length === 0 });
   await x('T1 widzi swój e-mail kontaktowy', `select kontakt_email from public.members where id = '${T1}'`, 'ok',
     { ...T(1), check: r => r[0]?.kontakt_email === 'ola@przyklad.pl' });
@@ -258,16 +301,42 @@ async function suite(sql17, quiet = false) {
   // ── zwolnienie numeru ──
   await x('admin 2. stopnia nie zwalnia numeru', `select public.zwolnij_numer('${tel(1)}')`, '42501', ADMIN2);
   await x('uczestnik nie zwalnia numeru', `select public.zwolnij_numer('${tel(1)}')`, '42501', ALA);
-  await x('właściciel zwalnia numer T1 → 1 konto usunięte', `select public.zwolnij_numer('${tel(1)}') n`, 'ok', { ...OWNER, check: r => r[0].n === 1 });
-  await x('po zwolnieniu: konta T1 nie ma, numer wolny', `select (select count(*)::int from auth.users where id = '${T1}') u,
-      (select count(*)::int from public.members where id = '${T1}') m, (select used_by from public.phone_invites where phone = '${tel(1)}') ub`, 'ok',
-    { check: r => r[0].u === 0 && r[0].m === 0 && r[0].ub === null });
+  await db.exec(`insert into auth.users values ('${U(940)}', '${mail(40)}'); insert into public.admins values ('${mail(40)}', false);
+      insert into public.phone_invites(phone) values ('${tel(40)}')`);
+  await x('konto admina z adresem numeru nie do zwolnienia', `select public.zwolnij_numer('${tel(40)}')`, 'To konto admina', OWNER);
+  await x('właściciel zwalnia numer T1 → zwraca id usuniętego konta (do skasowania plików)', `select public.zwolnij_numer('${tel(1)}') n`, 'ok',
+    { ...OWNER, check: r => Array.isArray(r[0].n) && r[0].n.length === 1 && r[0].n[0] === T1 });
+  await x('po zwolnieniu: konta T1 nie ma, numer wolny i odblokowany, próby numeru wyczyszczone', `select (select count(*)::int from auth.users where id = '${T1}') u,
+      (select count(*)::int from public.members where id = '${T1}') m, (select used_by from public.phone_invites where phone = '${tel(1)}') ub,
+      (select zablokowany from public.phone_invites where phone = '${tel(1)}') z, (select count(*)::int from public.kod_grupy_proby where phone = '${tel(1)}') p`, 'ok',
+    { check: r => r[0].u === 0 && r[0].m === 0 && r[0].ub === null && r[0].z === false && r[0].p === 0 });
   await x('nowe konto na zwolniony numer: auth.users przyjmuje adres', `insert into auth.users values ('${T1N}', '${mail(1)}')`, 'ok');
   await x('nowe konto: wpis', `insert into public.members(id, name) values ('${T1N}', 'Ola')`, 'ok', as(T1N, mail(1)));
-  await x('nowe konto + dobry kod → ok (T1B już nie zajmie)', DOL(KOD), 'ok', { ...as(T1N, mail(1)), check: r => J(r).wynik === 'ok' });
-  await x('usunięcie konta w panelu Supabase zwalnia numer (ON DELETE SET NULL przez guard)', `delete from auth.users where id = '${L[0]}';
-      select 1 from public.phone_invites where phone = '${tel(21)}' and used_by is null`, 'ok', { check: r => r.length === 1 });
+  await x('nowe konto + dobry kod → ok', DOL(KOD), 'ok', { ...as(T1N, mail(1)), check: r => J(r).wynik === 'ok' });
+  await x('usunięcie konta w panelu Supabase: numer wolny, ale zablokowany do decyzji admina', `delete from auth.users where id = '${T5}';
+      select used_by, zablokowany from public.phone_invites where phone = '${tel(5)}'`, 'ok', { check: r => r[0].used_by === null && r[0].zablokowany === true });
+  await x('admin odblokowuje numer w panelu', `update public.phone_invites set zablokowany = false where phone = '${tel(5)}' returning zablokowany`, 'ok',
+    { ...OWNER, check: r => r[0].zablokowany === false });
   await x('anon nie widzi niczego z listy', `select * from public.phone_invites`, '42501', { role: 'anon' });
+
+  // ── bez wyzwalacza na auth.users (gdyby Supabase nie pozwolił go założyć) — ochrona zostaje w public ──
+  await x('[bez wyzwalacza] zdejmij wyzwalacz', `drop trigger terapia_telefon_staly on auth.users`, 'ok');
+  await x('[bez wyzwalacza] S1: T2 zmienia adres i zakłada nowe konto na swój numer', `update auth.users set email = 'smiec@x.pl' where id = '${T2}';
+      insert into auth.users values ('${U(950)}', '${mail(2)}')`, 'ok');
+  await x('[bez wyzwalacza] S1: nowe konto nie dostanie członkostwa na ten numer', `insert into public.members(id, name) values ('${U(950)}', 'Ewa2')`, '23505', as(U(950), mail(2)));
+  await x('[bez wyzwalacza] S1: stare konto ze zmienionym adresem → nie_dotyczy', DOL(KOD), 'ok', { ...as(T2, 'smiec@x.pl'), check: r => J(r).wynik === 'nie_dotyczy' });
+  await x('[bez wyzwalacza] S3: Google ze zmienionym adresem na numer → nie_dotyczy (numer nie przypięty)', DOL(KOD), 'ok',
+    { ...as(G, mail(6), '[{"method":"oauth"}]'), check: r => J(r).wynik === 'nie_dotyczy' });
+  await db.exec(`insert into public.phone_invites(phone) values ('${tel(7)}')`);
+  await db.exec(`insert into auth.users values ('${U(7)}', '${mail(7)}'), ('${U(77)}', null)`);
+  await x('[bez wyzwalacza] S4: osoba D na liście, zablokowana przez admina', `insert into public.members(id, name) values ('${U(7)}', 'Dorota')`, 'ok', as(U(7), mail(7)));
+  await x('[bez wyzwalacza] S4: blokada', `update public.members set status = 'blocked' where id = '${U(7)}'`, 'ok', ADMIN2);
+  await x('[bez wyzwalacza] S4: właściciel kasuje jej wpis (konto zostaje)', `delete from public.members where id = '${U(7)}'`, 'ok', OWNER);
+  await x('[bez wyzwalacza] S4: zmiana adresu i nowe konto na numer D', `update auth.users set email = 'd@x.pl' where id = '${U(7)}';
+      update auth.users set email = '${mail(7)}' where id = '${U(77)}'`, 'ok');
+  await x('[bez wyzwalacza] S4: nowe konto D: wpis', `insert into public.members(id, name) values ('${U(77)}', 'Dorota2')`, 'ok', as(U(77), mail(7)));
+  await x('[bez wyzwalacza] S4: nowe konto D + dobry kod → nie_pasuje (numer zablokowany)', DOL(KOD), 'ok',
+    { ...as(U(77), mail(7)), check: r => J(r).wynik === 'nie_pasuje' });
   await db.close();
   return results;
 }
@@ -278,6 +347,7 @@ const fails = [...res.values()].filter(v => !v).length;
 console.log(`\n0017: ${res.size - fails}/${res.size} PASS`);
 
 // ── mutacje kontrolne: zepsuta migracja → wskazany test MUSI dać FAIL ──
+// (pliki czytane z normalizacją CRLF → LF, więc wzorce działają też przy core.autocrlf=true)
 const MUT = [
   ['bez revoke dla anon', s => s.replace(/(revoke execute on function public\.jwt_telefon\(\)[\s\S]*?) from public, anon;/, '$1 from public;'),
     'anon: dolacz_kodem → brak prawa'],
@@ -286,14 +356,29 @@ const MUT = [
   // lista sprawdzana dwa razy (exists + warunkowy UPDATE zużycia) — mutacja zdejmuje oba
   ['bez białej listy', s => s.replace(/v_na_liscie := exists \([\s\S]*?\);/, 'v_na_liscie := true;').replace('if v_n <> 1 then v_na_liscie := false; end if;', ''),
     'T3 spoza listy + DOBRY kod → nie_pasuje'],
-  ['bez warunkowego UPDATE (numer drugi raz)', s => s.replace('where phone = v_tel and (used_by is null or used_by = v_uid);', 'where phone = v_tel;')
-    .replace(/v_na_liscie := exists \([\s\S]*?\);/, `v_na_liscie := exists (select 1 from public.phone_invites i where i.phone = v_tel);`),
-    'drugie konto na ten sam numer + dobry kod → nie_pasuje'],
   ['skrót czytelny (bez revoke tabel)', s => s.replace('revoke all on public.kod_grupy, public.kod_grupy_proby from public, anon, authenticated;', ''),
     'authenticated: SELECT skrótu kodu → brak prawa'],
-  ['bez limitu na konto', s => s.replace('if v_bledy_konto >= 5 then', 'if false then'), 'T2 po 5 błędach + DOBRY kod → zablokowane'],
+  ['bez limitu na numer', s => s.replace('if v_bledy_numer >= 5 then', 'if false then'), 'T2 po 5 błędach + DOBRY kod → zablokowane'],
   ['used_by bez unique', s => s.replace('used_by uuid unique references', 'used_by uuid references'),
     'wyścig na poziomie bazy: drugie used_by na to samo konto → unikalność'],
+  ['numer bez unikalności członkostwa', s => s.replace(/create unique index if not exists members_telefon_unique[^\n]*\n/, ''),
+    'drugie konto na ten sam numer nie założy drugiego członkostwa (unikalny numer)'],
+  ['próg globalny 100 → 1000', s => s.replace('if v_bledy_all >= 100 then', 'if v_bledy_all >= 1000 then'),
+    'kod wyłączony dokładnie przy 100. nieudanej próbie + powód'],
+  ['próg globalny tylko z listy (wyrocznia)', s => s.replace('select count(*) into v_bledy_all from public.kod_grupy_proby p where not p.trafiony and p.at >= v_k.ustawiony_at;',
+    `select count(*) into v_bledy_all from public.kod_grupy_proby p where not p.trafiony and p.at >= v_k.ustawiony_at
+       and exists (select 1 from public.phone_invites i where i.phone = p.phone);`), 'kod wyłączony dokładnie przy 100. nieudanej próbie + powód'],
+  ['guard: bez old.id = auth.uid()', s => s.replace('= old.id::text and old.id = auth.uid()', '= old.id::text'),
+    'znacznik kodu bez zgodnej sesji nie wpuszcza (guard: old.id = auth.uid())'],
+  ['jwt_telefon bez kotwicy ^', s => s.replace("from '^tel(48", "from 'tel(48"), 'adres z przedrostkiem przed „tel…” nie jest numerem'],
+  ['zwolnij: bez ochrony konta admina', s => s.replace(/  if exists \(select 1 from auth\.users u join public\.admins a[\s\S]*?end if;\n  delete from auth\.users/, '  delete from auth.users'),
+    'konto admina z adresem numeru nie do zwolnienia'],
+  ['bez wyzwalacza na auth.users', s => s.replace(/  create trigger terapia_telefon_staly[\s\S]*?execute function public\.auth_users_telefon_staly\(\);\n/, ''),
+    'S1: zmiana adresu Z numeru na inny → odrzucona'],
+  ['numer z tokenu zamiast przypiętego', s => s.replace('if v_tel is null or v_tel is distinct from public.jwt_telefon() then', 'v_tel := public.jwt_telefon();\n  if v_tel is null then'),
+    '[bez wyzwalacza] S3: Google ze zmienionym adresem na numer → nie_dotyczy (numer nie przypięty)'],
+  ['blokada konta nie blokuje numeru', s => s.replace("update public.phone_invites set zablokowany = (new.status in ('blocked', 'removed')) where phone = v_tel;", 'null;'),
+    'S4: numer T5 oznaczony na liście jako zablokowany'],
 ];
 let mutBad = 0;
 for (const [name, f, label] of MUT) {

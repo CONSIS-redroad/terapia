@@ -107,8 +107,12 @@ raportach ani logach (testy używają zmyślonego 12345 i numerów 48 10x… —
    - Rate limits → „sign-ups and sign-ins” per IP: we wtorek ~20 osób z jednej sieci w kilka minut — sprawdzić limit (domyślnie
      kilkadziesiąt / 5 min na IP) i w razie czego podnieść na ten dzień;
    - pgcrypto w schemacie `extensions` (`select extname, extnamespace::regnamespace from pg_extension where extname='pgcrypto'`).
+   - wyzwalacz na `auth.users` (`terapia_telefon_staly`): czy migracja go założyła (`select tgname from pg_trigger where tgrelid =
+     'auth.users'::regclass`) — jeśli NOTICE „brak prawa”, ochrona zostaje w public (D044 p. 2); po wdrożeniu sprawdzić, że
+     zwykłe logowanie i zmiana hasła działają (wyzwalacz reaguje tylko na zmianę adresu e-mail).
 3. Migracja 0017: najpierw próba w transakcji z `raise exception` (RULES 20), w niej też: `zwolnij_numer` na koncie testowym
-   (DELETE z `auth.users` z funkcji — sprawdzić, że właściciel funkcji ma do tego prawo na żywym), potem na żywo.
+   (DELETE z `auth.users` z funkcji — sprawdzić, że właściciel funkcji ma do tego prawo na żywym; pliki konta kasuje potem panel
+   przez Storage API), potem na żywo.
 4. Kod + numery: panel Admin → „Wejście numerem telefonu i kodem” (zalecane — kod idzie do bazy raz, jako skrót) albo SQL niżej.
 5. Merge (squash) → Pages → `…/terapia/grupa/version.json` = 0.17.0. Test na żywo numerem testowym prowadzącego (doda go w panelu),
    potem „Zwolnij” albo usunięcie z listy.
@@ -133,9 +137,12 @@ identyczny), `supabase/tests/package.json` (dodany w obu — weź wersję z `run
 `AuthGate.tsx` (`signOut` i `onAuthStateChange` — zachować oba: `vaultSignOut()` + `kodDoWyslania = null` / `setCodeMsg`),
 `.ai/*.md` (dopisać oba wpisy). Wersje: jeśli szyfrowanie wyjdzie PO tej gałęzi — podbić je na 0.18.0 (wersja nie może się cofać).
 
-**Podgląd demo:** `…/terapia/?podglad=wejscie` (zmyślony kod 12345 na ekranie, nic się nie zapisuje). Test:
+**Podgląd demo:** `…/terapia/?podglad=wejscie` (zmyślony kod 12345 wpisywany w pole hasła razem z dowolnym numerem; konta tylko
+w pamięci karty, „Zacznij od nowa”; nic się nie zapisuje). Test:
 `python frontend/tests/flow_wejscie.py --url http://127.0.0.1:<port>/ --out <katalog>` na `frontend/dist` (base `./`).
 Testy bazy: `cd supabase/tests && npm install && npm test`.
+
+**Adwersarz 02.12 (F1–F6) — poprawione w tej gałęzi**, scenariusze S1–S4 na stałe w `supabase/tests/0017_pglite.mjs`.
 
 **Otwarte po wdrożeniu:** (a) Google bez zaproszenia nie wchodzi kodem (D044 p. 4) — gdyby prowadzący chciał inaczej, to jedna gałąź
 w `dolacz_kodem`; (b) rejestracja na zajęty numer mówi „konto istnieje” (D044, znane ryzyko); (c) po terminie kodu osoby z listy

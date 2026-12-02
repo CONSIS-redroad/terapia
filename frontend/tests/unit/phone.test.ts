@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  displayLogin, formatPhone, joinMessage, loginIdToEmail, nextTuesdayISO, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail,
+  classifyLogin, displayLogin, formatPhone, joinMessage, loginIdToEmail, nextTuesdayISO, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail,
 } from '../../src/services/phone.ts';
 
 test('normalizacja PL: 9 cyfr, +48, 0048, spacje i myślniki', () => {
@@ -38,6 +38,16 @@ test('pole „Telefon lub e-mail”', () => {
   assert.deepEqual(loginIdToEmail(' Ola@Przyklad.PL '), { email: 'ola@przyklad.pl' });
   assert.ok('error' in loginIdToEmail('12345'));
   assert.ok('error' in loginIdToEmail('ola@'));
+});
+
+test('jeden formularz: numer + 5 cyfr = pierwsze logowanie; hasło ≥ 8 = logowanie; kod nie jest hasłem', () => {
+  assert.deepEqual(classifyLogin('100 000 001', '12345'), { kind: 'first', phone: '48100000001', code: '12345' });
+  assert.deepEqual(classifyLogin('+48100000001', ' 12345 '), { kind: 'first', phone: '48100000001', code: '12345' });
+  assert.deepEqual(classifyLogin('100 000 001', 'moje-haslo'), { kind: 'signin', email: 'tel48100000001@terapia.invalid' });
+  assert.deepEqual(classifyLogin('100 000 001', '12345678'), { kind: 'signin', email: 'tel48100000001@terapia.invalid' });
+  assert.deepEqual(classifyLogin('ola@przyklad.pl', 'moje-haslo'), { kind: 'signin', email: 'ola@przyklad.pl' });
+  assert.equal(classifyLogin('ola@przyklad.pl', '12345').kind, 'error');   // kod tylko z numerem
+  assert.equal(classifyLogin('123', '12345').kind, 'error');
 });
 
 test('kod grupy: dokładnie 5 cyfr', () => {

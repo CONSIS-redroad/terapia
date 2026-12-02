@@ -4,14 +4,14 @@
 // tylko skrót, więc strona nigdy go nie pokazuje ponownie. W demo wszystko w pamięci strony, nic nie leci do bazy.
 import React, { useCallback, useEffect, useState } from 'react';
 import { KeyRound, Phone, Plus, Trash2, Undo2 } from 'lucide-react';
-import { DATA_MODE, supabase } from '../services/supabaseClient';
+import { DATA_MODE, FILES_BUCKET, supabase } from '../services/supabaseClient';
 import { formatPhone, nextTuesdayISO, normalizeGroupCode, normalizePhonePL } from '../services/phone';
 
 interface Stan {
   ustawiony: boolean; aktywny: boolean; wazny_do: string | null; wazny_dzis: boolean; ustawiony_at: string | null;
   wylaczony_at: string | null; wylaczony_powod: string | null; bledne_godzina: number; bledne_od_ustawienia: number; weszlo_kodem: number;
 }
-interface Numer { phone: string; label: string; added_at: string; used_by: string | null; used_at: string | null }
+interface Numer { phone: string; label: string; added_at: string; used_by: string | null; used_at: string | null; zablokowany: boolean }
 
 const live = DATA_MODE === 'supabase' && !!supabase;
 const fmtDate = (iso: string | null) => (iso ? new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString('pl-PL', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
@@ -28,6 +28,21 @@ const errText = (m: string) =>
     : /tylko właściciel/.test(m) ? 'Numer zwalnia tylko właściciel grupy (usuwa przy tym stare konto).'
       : /duplicate|already exists|23505/.test(m) ? 'Ten numer już jest na liście.' : /network|fetch/i.test(m) ? 'Brak połączenia — spróbuj za chwilę.' : m;
 
+/** Kasuje pliki kont (folder = id osoby) przez Storage API. Zwraca liczbę plików, których nie udało się usunąć. */
+async function usunPlikiKont(ids: string[]): Promise<number> {
+  let bledy = 0;
+  for (const id of ids) {
+    const st = supabase!.storage.from(FILES_BUCKET);
+    const l = await st.list(id, { limit: 1000 });
+    if (l.error) { bledy++; continue; }
+    const sciezki = (l.data ?? []).filter(o => o.id).map(o => `${id}/${o.name}`);   // pliki czatu leżą płasko w <id>/
+    if (!sciezki.length) continue;
+    const r = await st.remove(sciezki);
+    if (r.error) bledy += sciezki.length;
+  }
+  return bledy;
+}
+
 export const KodGrupyAdmin: React.FC = () => {
   const [stan, setStan] = useState<Stan | null>(null);
   const [numery, setNumery] = useState<Numer[]>([]);
@@ -43,7 +58,7 @@ export const KodGrupyAdmin: React.FC = () => {
     if (!live) return;
     const [s, n] = await Promise.all([
       supabase!.rpc('kod_grupy_stan'),
-      supabase!.from('phone_invites').select('phone,label,added_at,used_by,used_at').order('added_at'),
+      supabase!.from('phone_invites').select('phone,label,added_at,used_by,used_at,zablokowany').order('added_at'),
     ]);
     if (s.error && /kod_grupy_stan|does not exist|404|schema cache/i.test(s.error.message)) { setBrak0017(true); return; }
     if (!s.error) setStan(((s.data as Stan[]) ?? [])[0] ?? null);
@@ -87,7 +102,7 @@ export const KodGrupyAdmin: React.FC = () => {
     void run(async () => {
       if (!live) {
         if (numery.some(n => n.phone === p)) return 'already exists';
-        setNumery(l => [...l, { phone: p, label: podpis.trim(), added_at: new Date().toISOString(), used_by: null, used_at: null }]);
+        setNumery(l => [...l, { phone: p, label: podpis.trim(), added_at: new Date().toISOString(), used_by: null, used_at: null, zablokowany: false }]);
       } else {
         const r = await supabase!.from('phone_invites').insert({ phone: p, label: podpis.trim().slice(0, 40) });
         if (r.error) return r.error.message;
@@ -105,13 +120,23 @@ export const KodGrupyAdmin: React.FC = () => {
     }, 'Usunięto z listy.');
   };
   const zwolnij = (n: Numer) => {
-    if (!confirm(`Zwolnić numer ${formatPhone(n.phone)}?\n\nStare konto tego numeru zostanie USUNIĘTE (razem z jego prywatnymi notatkami) — tego nie da się cofnąć. `
+    if (!confirm(`Zwolnić numer ${formatPhone(n.phone)}?\n\nStare konto tego numeru zostanie USUNIĘTE (razem z jego prywatnymi notatkami i plikami z czatu) — tego nie da się cofnąć. `
       + 'Potem osoba założy konto od nowa: numer + kod grupy (albo wpuścisz ją ręcznie). Dla: „zapomniała hasła i nie podała e-maila”.')) return;
     void run(async () => {
-      if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, used_by: null, used_at: null } : x))); return null; }
+      if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, used_by: null, used_at: null, zablokowany: false } : x))); return null; }
       const r = await supabase!.rpc('zwolnij_numer', { p_phone: n.phone });
+      if (r.error) return r.error.message;
+      // RODO (adwersarz F5): pliki usuniętego konta z czatu (group-files/<id>/…) — baza nie może ich skasować, robi to Storage API
+      const zostalo = await usunPlikiKont((r.data as string[] | null) ?? []);
+      return zostalo ? `Konto usunięte, ale ${zostalo} plików nie udało się skasować — spróbuj „Zwolnij” jeszcze raz albo usuń je w panelu Supabase (Storage → group-files).` : null;
+    }, 'Numer zwolniony, stare konto i jego pliki usunięte.');
+  };
+  const odblokuj = (n: Numer) => {
+    void run(async () => {
+      if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, zablokowany: false } : x))); return null; }
+      const r = await supabase!.from('phone_invites').update({ zablokowany: false }).eq('phone', n.phone);
       return r.error?.message ?? null;
-    }, 'Numer zwolniony, stare konto usunięte.');
+    }, `Numer ${formatPhone(n.phone)} odblokowany — może wejść kodem.`);
   };
 
   if (brak0017) return <p className={`${box} text-sm text-mut`}>Wejście numerem i kodem czeka na migrację bazy 0017.</p>;
@@ -127,7 +152,7 @@ export const KodGrupyAdmin: React.FC = () => {
         <p className={`text-sm ${stan?.wazny_dzis ? 'text-ok' : 'text-warn'}`} role="status">{st}</p>
         {stan?.ustawiony && (
           <p className="text-xs text-mut">Nieudane próby z numerów z listy: {stan.bledne_godzina} w ostatniej godzinie, {stan.bledne_od_ustawienia} od ustawienia
-            (kod sam się wyłącza przy 20 / 50). Weszło kodem: {stan.weszlo_kodem}.</p>
+            (kod sam się wyłącza przy 100 od ustawienia; numer — po 5 błędach). Weszło kodem: {stan.weszlo_kodem}.</p>
         )}
         <div className="flex flex-wrap gap-2">
           <input className={`${inp} w-32 ${kod ? 'tracking-[0.3em]' : ''}`} type="text" inputMode="numeric" autoComplete="off" maxLength={7} placeholder="5 cyfr"
@@ -151,8 +176,10 @@ export const KodGrupyAdmin: React.FC = () => {
           {numery.map(n => (
             <li key={n.phone} className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="flex-1 min-w-[10rem] text-sm text-fg">{formatPhone(n.phone)}{n.label && <span className="text-fg2"> · {n.label}</span>}
-                <span className={`block text-xs ${n.used_by ? 'text-ok' : 'text-mut2'}`}>{n.used_by ? `konto założone ${fmtDateTime(n.used_at)}` : 'jeszcze nie weszła/wszedł'}</span>
+                <span className={`block text-xs ${n.zablokowany ? 'text-bad' : n.used_by ? 'text-ok' : 'text-mut2'}`}>
+                  {n.zablokowany ? 'zablokowany (osoba zablokowana albo usunięta)' : n.used_by ? `konto założone ${fmtDateTime(n.used_at)}` : 'jeszcze nie weszła/wszedł'}</span>
               </span>
+              {n.zablokowany && <button type="button" className={ghost} onClick={() => odblokuj(n)} disabled={busy}>Odblokuj</button>}
               {n.used_by && <button type="button" className={ghost} onClick={() => zwolnij(n)} disabled={busy} title="Usuwa stare konto tego numeru"><Undo2 className="w-4 h-4" />Zwolnij</button>}
               <button type="button" className={ghost} onClick={() => usun(n)} disabled={busy} aria-label={`Usuń ${formatPhone(n.phone)} z listy`}><Trash2 className="w-4 h-4" /></button>
             </li>
@@ -165,7 +192,7 @@ export const KodGrupyAdmin: React.FC = () => {
             value={podpis} onChange={e => setPodpis(e.target.value)} />
           <button type="submit" className={primary} disabled={busy || !tel.trim()}><Plus className="w-4 h-4" />Dodaj</button>
         </form>
-        <p className="text-xs text-mut">„Zwolnij” (tylko właściciel) usuwa stare konto numeru — np. gdy ktoś zapomniał hasła i nie podał e-maila.</p>
+        <p className="text-xs text-mut">„Zwolnij” (tylko właściciel) usuwa stare konto numeru i jego pliki — np. gdy ktoś zapomniał hasła i nie podał e-maila. Zablokowanie osoby blokuje też jej numer.</p>
       </div>
       {msg && <p className={`text-sm ${msg.ok ? 'text-ok' : 'text-bad'}`} role="status">{msg.text}</p>}
     </div>

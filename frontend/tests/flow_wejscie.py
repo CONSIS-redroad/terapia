@@ -2,17 +2,18 @@
 
 Numer i kod zmyślone (podgląd jest publiczny): numer 100 000 001 (kierunkowego 10 nie ma w PL), kod 12345 (pokazany na ekranie).
 
-Sprawdza:
-  1. ekran logowania: na górze „Zaloguj się” (pole „Telefon lub e-mail” autocomplete=username, hasło current-password,
-     jeden <form> z submitem), podpowiedź o odcisku palca, przycisk „Pierwsze logowanie — mam kod od prowadzącej”,
-     niżej sekcja „Logowanie dla orłów” z Google; baner podglądu z kodem 12345;
-  2. pierwsze logowanie: krok 1 (telefon type=tel/inputmode=tel/username + kod 5 cyfr), błędy po polsku,
-     krok 2 (ukryty username = 9 cyfr, dwa pola new-password, jeden <form>), „Załóż konto”;
-  3. okno imienia: imię + e-mail NIEobowiązkowy z napisem „Bez e-maila nie pomożemy…”, zły e-mail blokuje „Dalej”;
-  4. zły kod → ekran czekania z komunikatem „Numer albo kod się nie zgadza… Zostało prób: 4”, wpisanie 12345 → aplikacja;
-  5. panel admina (demo, widok admina): „Kod do grupy” (ustaw → komunikat, wyłącz) i „Numery telefonów na liście” (dodaj);
-  6. 390 px (telefon) jasny i ciemny + 1280 px: scrollWidth == clientWidth na każdym kroku; pola ≥ 44 px wysokości;
-  7. konsola / pageerror = 0; zrzuty do obejrzenia.
+Sprawdza (scenariusz prowadzącego 19:15 — numer i kod wpisane w GŁÓWNY formularz):
+  1. ekran logowania: „Zaloguj się” (Telefon lub e-mail = username, „Hasło — przy pierwszym logowaniu wpisz kod…” =
+     current-password, jeden <form>), podpowiedź o odcisku palca, niżej „Logowanie dla orłów” z Google; baner podglądu;
+     konto, którego nie ma → „Nie ma takiego konta albo złe hasło” (podgląd nie wpuszcza na słowo);
+  2. numer + 5 cyfr w głównym formularzu → „Ustal swoje hasło” (NIE aplikacja); ukryty username, new-password ×2;
+  3. imię + nieobowiązkowy e-mail („Bez e-maila nie pomożemy…”), zasady obowiązkowe;
+  4. zły kod → czekanie z „Numer albo kod się nie zgadza… Zostało prób: 4”;
+  5. drugi raz ten numer → „To konto już jest — zaloguj się swoim hasłem”; złe hasło → odmowa; dobre → czekanie;
+  6. dobry kod → aplikacja; ponowne otwarcie linku → ekran logowania, konta z podglądu znikają (pamięć karty);
+  7. numer + dobry kod od razu → hasło → imię → zasady → aplikacja;
+  8. panel admina (demo): „Kod do grupy” (ustaw, wyłącz) i „Numery telefonów na liście” (dodaj);
+  9. 390 px jasny/ciemny + 1280 px bez przewijania w bok, pola ≥ 44 px na telefonie, konsola = 0, zrzuty.
 
 Użycie: python tests/flow_wejscie.py --url http://127.0.0.1:8157/ --out <katalog>
 Kod wyjścia: 0 = OK, 1 = błędy (lista w raporcie).
@@ -66,6 +67,7 @@ def main() -> int:
             lid, lpw = pg.locator('#login-id'), pg.locator('#login-pass')
             ok(lid.get_attribute('autocomplete') == 'username', f'{tag}: „Telefon lub e-mail” autocomplete=username')
             ok(lpw.get_attribute('autocomplete') == 'current-password', f'{tag}: hasło logowania current-password')
+            ok('przy pierwszym logowaniu wpisz kod' in pg.locator('label[for=login-pass]').inner_text(), f'{tag}: etykieta hasła mówi o kodzie przy pierwszym logowaniu')
             ok(pg.evaluate("document.getElementById('login-id').form === document.getElementById('login-pass').form && !!document.getElementById('login-id').form.querySelector('[type=submit]')"),
                f'{tag}: login i hasło w jednym <form> z submitem')
             ok(pg.get_by_text('odciskiem palca').first.is_visible(), f'{tag}: podpowiedź o odcisku palca')
@@ -77,43 +79,34 @@ def main() -> int:
             hs = pg.evaluate("[...document.querySelectorAll('input:not([hidden]), button')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect().height)")
             if mobile:   # 44 px to reguła telefonu (index.css: .tap / pola w @media max-width 1023px)
                 ok(min(hs) >= 43.5, f'{tag}: pola i przyciski ≥ 44 px (min {min(hs):.1f})')
-            # zły format → błąd po polsku
-            lid.fill('12345'); lpw.fill('cokolwiek1')
-            pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            zaloguj = pg.get_by_role('button', name='Zaloguj', exact=True)
+            lid.fill('12345'); lpw.fill('cokolwiek1'); zaloguj.click()
             ok(pg.get_by_role('alert').filter(has_text='9 cyfr').is_visible(), f'{tag}: zły login → komunikat o 9 cyfrach')
+            # konto, którego nie ma, hasłem → odmowa (podgląd nie wpuszcza „na słowo”)
+            lid.fill(TEL); lpw.fill('jakies-haslo'); zaloguj.click()
+            ok(pg.get_by_role('alert').filter(has_text='Nie ma takiego konta albo złe hasło').is_visible(), f'{tag}: nieistniejące konto → „Nie ma takiego konta albo złe hasło”')
             no_hscroll(pg, f'{tag} logowanie')
             shot(pg, f'1_logowanie_{tag}')
 
-            # 2. pierwsze logowanie
-            pg.get_by_role('button', name='Pierwsze logowanie — mam kod od prowadzącej').click()
-            t = pg.locator('#first-tel')
-            ok(t.get_attribute('type') == 'tel' and t.get_attribute('inputmode') == 'tel' and t.get_attribute('autocomplete') == 'username',
-               f'{tag}: telefon type=tel, inputmode=tel, autocomplete=username')
-            ok(pg.locator('#first-code').get_attribute('inputmode') == 'numeric', f'{tag}: kod inputmode=numeric')
-            t.fill('600'); pg.locator('#first-code').fill(KOD)
-            pg.get_by_role('button', name='Dalej').click()
-            ok(pg.get_by_role('alert').filter(has_text='9 cyfr').is_visible(), f'{tag}: za krótki numer → komunikat')
-            t.fill(TEL); pg.locator('#first-code').fill('1111')
-            pg.get_by_role('button', name='Dalej').click()
-            ok(pg.get_by_role('alert').filter(has_text='5 cyfr').is_visible(), f'{tag}: 4 cyfry kodu → komunikat')
-            pg.locator('#first-code').fill('11111')          # ZŁY kod — sprawdzi się po imieniu
-            no_hscroll(pg, f'{tag} pierwsze logowanie krok 1')
-            shot(pg, f'2_pierwsze_krok1_{tag}')
-            pg.get_by_role('button', name='Dalej').click()
+            # 2. SCENARIUSZ BARTKA (19:15): numer + ZŁY kod w głównym formularzu → ustaw hasło (nie aplikacja!)
+            lid.fill(TEL); lpw.fill('11111'); zaloguj.click()
+            ok(pg.get_by_role('heading', name='Ustal swoje hasło').is_visible(), f'{tag}: numer + 5 cyfr w głównym formularzu → „Ustal swoje hasło”')
+            ok(pg.locator('header').count() == 0, f'{tag}: po numerze + kodzie NIE ma aplikacji')
             hidden_user = pg.locator('form input[name=username][hidden]')
             ok(hidden_user.get_attribute('value') == TEL.replace(' ', '') and hidden_user.get_attribute('autocomplete') == 'username',
-               f'{tag}: krok 2 — ukryty username = numer (menedżer haseł)')
+               f'{tag}: ukryty username = numer (menedżer haseł)')
             ok(pg.locator('#first-pass').get_attribute('autocomplete') == 'new-password' and pg.locator('#first-pass2').get_attribute('autocomplete') == 'new-password',
-               f'{tag}: krok 2 — new-password')
+               f'{tag}: nowe hasło new-password ×2')
+            ok(pg.get_by_text('to nie jest Twoje hasło').is_visible(), f'{tag}: wyjaśnienie, że kod to nie hasło')
             pg.locator('#first-pass').fill('haslo-testowe'); pg.locator('#first-pass2').fill('inne-haslo-x')
             pg.get_by_role('button', name='Załóż konto').click()
             ok(pg.get_by_role('alert').filter(has_text='różnią').is_visible(), f'{tag}: różne hasła → komunikat')
             pg.locator('#first-pass2').fill('haslo-testowe')
-            no_hscroll(pg, f'{tag} pierwsze logowanie krok 2')
-            shot(pg, f'3_pierwsze_haslo_{tag}')
+            no_hscroll(pg, f'{tag} ustal hasło')
+            shot(pg, f'2_ustal_haslo_{tag}')
             pg.get_by_role('button', name='Załóż konto').click()
 
-            # 3. imię + e-mail opcjonalny
+            # 3. imię + e-mail opcjonalny + zasady
             pg.get_by_role('button', name='Zaczynamy').click()
             pg.locator('#onb-name').fill('Testowa')
             ok(pg.get_by_text('Bez e-maila nie pomożemy, jeśli zapomnisz hasło.').is_visible(), f'{tag}: ostrzeżenie „bez e-maila nie pomożemy”')
@@ -122,25 +115,62 @@ def main() -> int:
             pg.locator('#onb-email').fill('')
             ok(pg.get_by_role('button', name='Dalej').is_enabled(), f'{tag}: pusty e-mail dozwolony')
             no_hscroll(pg, f'{tag} imię')
-            shot(pg, f'4_imie_{tag}')
+            shot(pg, f'3_imie_{tag}')
             pg.get_by_role('button', name='Dalej').click()
+            ok(pg.get_by_role('button', name='Wchodzę').is_disabled(), f'{tag}: bez akceptacji zasad nie wejdzie')
             pg.locator('input[type=checkbox]').check()
             pg.get_by_role('button', name='Wchodzę').click()
 
-            # 4. zły kod → czekanie z komunikatem → dobry kod → aplikacja
+            # 4. zły kod → czekanie z komunikatem
             msg = pg.get_by_role('alert').filter(has_text='Numer albo kod się nie zgadza')
             ok(msg.is_visible() and 'Zostało prób: 4' in msg.inner_text(), f'{tag}: zły kod → „Numer albo kod się nie zgadza… Zostało prób: 4”')
             no_hscroll(pg, f'{tag} czekanie')
-            shot(pg, f'5_czekanie_zly_kod_{tag}')
+            shot(pg, f'4_czekanie_zly_kod_{tag}')
+
+            # 5. wyloguj → konto istnieje: numer + kod jeszcze raz → „To konto już jest”; hasłem → wraca do czekania
+            pg.get_by_role('button', name='Wyloguj').click()
+            lid, lpw = pg.locator('#login-id'), pg.locator('#login-pass')
+            lid.fill(TEL); lpw.fill(KOD); pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            pg.locator('#first-pass').fill('haslo-drugie'); pg.locator('#first-pass2').fill('haslo-drugie')
+            pg.get_by_role('button', name='Załóż konto').click()
+            ok(pg.get_by_role('alert').filter(has_text='To konto już jest — zaloguj się swoim hasłem').is_visible(), f'{tag}: drugi raz ten numer → „To konto już jest”')
+            shot(pg, f'5_konto_juz_jest_{tag}')
+            pg.get_by_role('button', name='Zaloguj się tym numerem').click()
+            pg.locator('#login-pass').fill('zle-haslo-1'); pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            ok(pg.get_by_role('alert').filter(has_text='Nie ma takiego konta albo złe hasło').is_visible(), f'{tag}: złe hasło do istniejącego konta → odmowa')
+            pg.locator('#login-pass').fill('haslo-testowe'); pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            ok(pg.locator('#wait-code').count() == 1, f'{tag}: dobre hasło → wraca do czekania (konto z podglądu)')
+
+            # 6. dobry kod → aplikacja; ponowne otwarcie linku → logowanie
             pg.locator('#wait-code').fill(KOD)
             pg.get_by_role('button', name='Wejdź').click()
-            pg.wait_for_timeout(1200)
+            pg.wait_for_timeout(1500)
             ok(pg.locator('#wait-code').count() == 0 and pg.locator('header').count() > 0, f'{tag}: dobry kod → aplikacja')
             shot(pg, f'6_w_aplikacji_{tag}')
+            pg.wait_for_timeout(10500)
+            pg.goto(url, wait_until='load')
+            pg.wait_for_timeout(800)
+            ok(pg.locator('#login-id').count() == 1 and pg.locator('header').count() == 0, f'{tag}: ponowne otwarcie linku → ekran logowania, nie środek')
+            pg.locator('#login-id').fill(TEL); pg.locator('#login-pass').fill('haslo-testowe')
+            pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            ok(pg.get_by_role('alert').filter(has_text='Nie ma takiego konta').is_visible(), f'{tag}: po przeładowaniu kont z podglądu nie ma (pamięć karty)')
+
+            # 7. pełna ścieżka od razu z DOBRYM kodem (nowa karta): numer + 12345 → hasło → imię → zasady → aplikacja
+            pg.goto(url, wait_until='load'); pg.wait_for_timeout(600)
+            pg.locator('#login-id').fill('100 000 002'); pg.locator('#login-pass').fill(KOD)
+            pg.get_by_role('button', name='Zaloguj', exact=True).click()
+            pg.locator('#first-pass').fill('haslo-testowe'); pg.locator('#first-pass2').fill('haslo-testowe')
+            pg.get_by_role('button', name='Załóż konto').click()
+            ok(pg.get_by_role('button', name='Zaczynamy').is_visible(), f'{tag}: dobry kod → najpierw okno imienia/zasad, nie aplikacja')
+            pg.get_by_role('button', name='Zaczynamy').click()
+            pg.locator('#onb-name').fill('Druga'); pg.get_by_role('button', name='Dalej').click()
+            pg.locator('input[type=checkbox]').check(); pg.get_by_role('button', name='Wchodzę').click()
+            pg.wait_for_timeout(1500)
+            ok(pg.locator('header').count() > 0, f'{tag}: numer + dobry kod → po zasadach aplikacja')
             ok(not errs, f'{tag}: konsola/pageerror = 0 {errs[:3]}')
             ctx.close()
 
-        # 5. panel admina (demo, widok admina)
+        # 8. panel admina (demo, widok admina)
         for scheme in ('light', 'dark'):
             ctx = br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True, color_scheme=scheme)
             ctx.add_init_script("try{localStorage.setItem('terapia_demo_view','admin');localStorage.setItem('terapia_consent_v1', JSON.stringify({version:'2026-10-08',at:new Date().toISOString()}));"

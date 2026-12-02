@@ -50,6 +50,23 @@ export function loginIdToEmail(raw: string): { email: string } | { error: string
   return p ? { email: phoneEmail(p) } : { error: 'Wpisz numer telefonu (9 cyfr) albo adres e-mail.' };
 }
 
+export type LoginIntent =
+  | { kind: 'first'; phone: string; code: string }   // pierwsze logowanie: numer + kod → ustaw hasło → imię → zasady → dolacz_kodem
+  | { kind: 'signin'; email: string }
+  | { kind: 'error'; error: string };
+
+/** Jeden formularz na górze (prowadzący 02.12 19:15): numer + DOKŁADNIE 5 cyfr w polu hasła = kod grupy (pierwsze logowanie);
+ *  hasło ma min. 8 znaków, więc się nie myli. Kod NIGDY nie staje się hasłem — trafia wyłącznie do RPC `dolacz_kodem`. */
+export function classifyLogin(loginId: string, secret: string): LoginIntent {
+  const id = loginIdToEmail(loginId);
+  if ('error' in id) return { kind: 'error', error: id.error };
+  const code = /^\s*\d{5}\s*$/.test(secret) ? secret.trim() : null;
+  const phone = phoneFromEmail(id.email);
+  if (code && phone) return { kind: 'first', phone, code };
+  if (code) return { kind: 'error', error: 'Kod od prowadzącej działa tylko z numerem telefonu.' };
+  return { kind: 'signin', email: id.email };
+}
+
 /** Kod grupy: dokładnie 5 cyfr (spacje ignorowane). */
 export function normalizeGroupCode(raw: string): string | null {
   const d = raw.replace(/\s/g, '');

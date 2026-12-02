@@ -14,7 +14,7 @@ import { DATA_MODE, GOOGLE_LOGIN, redirectUrl, supabase } from '../services/supa
 import { supabaseSource } from '../services/groupData';
 import { RULES_VERSION } from '../demo/rules';
 import {
-  joinMessage, loginIdToEmail, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail, type JoinResult,
+  classifyLogin, joinMessage, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail, type JoinResult,
 } from '../services/phone';
 import { Onboarding } from './Onboarding';
 import { CrisisBox } from './RulesPanel';
@@ -88,8 +88,8 @@ interface EntryApi {
 }
 
 const human = (m: string, phone = false) =>
-  /invalid login credentials/i.test(m) ? (phone ? 'Zły numer albo hasło.' : 'Zły e-mail/numer albo hasło.') + ' Pierwszy raz? Wybierz „Pierwsze logowanie”.'
-    : /already registered|already exists/i.test(m) ? (phone ? 'Konto z tym numerem już istnieje — zaloguj się numerem i hasłem (u góry).' : 'To konto już istnieje — zaloguj się hasłem.')
+  /invalid login credentials/i.test(m) ? 'Nie ma takiego konta albo złe hasło.' + (phone ? ' Pierwsze logowanie? Wpisz numer i kod od prowadzącej.' : '')
+    : /already registered|already exists/i.test(m) ? (phone ? 'To konto już jest — zaloguj się swoim hasłem.' : 'To konto już istnieje — zaloguj się hasłem.')
       : /at least|password should|weak/i.test(m) ? 'Hasło musi mieć co najmniej 8 znaków.'
         : /rate|limit|seconds/i.test(m) ? 'Za dużo prób w krótkim czasie — spróbuj za kilka minut.'
           : /signup.*disabled|signups not allowed/i.test(m) ? 'Zakładanie kont jest wyłączone — napisz do prowadzącej.'
@@ -127,14 +127,16 @@ type View = 'login' | 'first' | 'email-signup' | 'link';
 function LoginScreen({ api, banner }: { api: EntryApi; banner?: React.ReactNode }) {
   const [view, setView] = useState<View>('login');
   const [loginId, setLoginId] = useState('');
+  const [first, setFirst] = useState<{ tel: string; kod: string } | null>(null);   // z głównego formularza: numer + kod
   const go = (v: View) => setView(v);
   return (
     <Screen>
       <div className={card}>
         <h1 className="text-2xl font-extrabold">Wejście do grupy</h1>
         {banner}
-        {view === 'login' && <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={() => go('first')} />}
-        {view === 'first' && <FirstLogin api={api} onBack={() => go('login')} onExists={id => { setLoginId(id); go('login'); }} />}
+        {view === 'login' && <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={f => { setFirst(f ?? null); go('first'); }} />}
+        {view === 'first' && <FirstLogin key={first ? 'z-formularza' : 'osobno'} api={api} initial={first}
+          onBack={() => { setFirst(null); go('login'); }} onExists={id => { setLoginId(id); setFirst(null); go('login'); }} />}
         {view === 'email-signup' && <EmailSignup api={api} onBack={() => go('login')} />}
         {view === 'link' && <LinkForm api={api} onBack={() => go('login')} />}
         {view === 'login' && (
@@ -165,17 +167,21 @@ function GoogleButton({ api }: { api: EntryApi }) {
   );
 }
 
-function LoginForm({ api, loginId, setLoginId, onFirst }: { api: EntryApi; loginId: string; setLoginId: (v: string) => void; onFirst: () => void }) {
+function LoginForm({ api, loginId, setLoginId, onFirst }: {
+  api: EntryApi; loginId: string; setLoginId: (v: string) => void; onFirst: (f?: { tel: string; kod: string }) => void;
+}) {
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
-    const id = loginIdToEmail(loginId);
-    if ('error' in id) { setErr(id.error); return; }
+    const intent = classifyLogin(loginId, pass);
+    if (intent.kind === 'error') { setErr(intent.error); return; }
+    // numer + 5 cyfr = pierwsze logowanie: dalej ustawienie WŁASNEGO hasła; kod idzie tylko do dolacz_kodem
+    if (intent.kind === 'first') { setPass(''); onFirst({ tel: intent.phone.slice(2), kod: intent.code }); return; }
     setBusy(true);
-    const r = await api.signIn(id.email, pass);
+    const r = await api.signIn(intent.email, pass);
     setBusy(false);
     if (r) setErr(r);
   };
@@ -186,7 +192,7 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: { api: EntryApi; login
         <label className={label} htmlFor="login-id">Telefon lub e-mail</label>
         <input id="login-id" name="username" type="text" required autoComplete="username" autoCapitalize="none" spellCheck={false}
           value={loginId} onChange={e => setLoginId(e.target.value)} className={input} placeholder="telefon (9 cyfr) albo e-mail" />
-        <label className={label} htmlFor="login-pass">Hasło</label>
+        <label className={label} htmlFor="login-pass">Hasło — przy pierwszym logowaniu wpisz kod od prowadzącej</label>
         <input id="login-pass" name="password" type="password" required autoComplete="current-password"
           value={pass} onChange={e => setPass(e.target.value)} className={input} />
         <button type="submit" className={btnPrimary} disabled={busy || !loginId.trim() || !pass}>
@@ -195,7 +201,7 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: { api: EntryApi; login
         <p className="text-sm text-mut">{PASSWORD_HINT}</p>
         {err && <p role="alert" className="text-sm text-warn">{err}</p>}
       </form>
-      <button type="button" className={`${btnGhost} mt-4`} onClick={onFirst}>
+      <button type="button" className={`${btnGhost} mt-4`} onClick={() => onFirst()}>
         <KeyRound className="w-5 h-5 shrink-0" />Pierwsze logowanie — mam kod od prowadzącej
       </button>
     </>
@@ -203,10 +209,12 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: { api: EntryApi; login
 }
 
 /** Pierwsze logowanie: (1) numer + kod grupy → (2) własne hasło → konto; potem imię, opcjonalny e-mail i zasady (Onboarding). */
-function FirstLogin({ api, onBack, onExists }: { api: EntryApi; onBack: () => void; onExists: (loginId: string) => void }) {
-  const [step, setStep] = useState<1 | 2>(1);
-  const [tel, setTel] = useState('');
-  const [kod, setKod] = useState('');
+function FirstLogin({ api, initial, onBack, onExists }: {
+  api: EntryApi; initial: { tel: string; kod: string } | null; onBack: () => void; onExists: (loginId: string) => void;
+}) {
+  const [step, setStep] = useState<1 | 2>(initial ? 2 : 1);
+  const [tel, setTel] = useState(initial?.tel ?? '');
+  const [kod, setKod] = useState(initial?.kod ?? '');
   const [pass, setPass] = useState('');
   const [pass2, setPass2] = useState('');
   const [busy, setBusy] = useState(false);
@@ -229,12 +237,12 @@ function FirstLogin({ api, onBack, onExists }: { api: EntryApi; onBack: () => vo
     if (pass !== pass2) { setErr('Hasła się różnią — wpisz dwa razy to samo.'); return; }
     setBusy(true);
     kodDoWyslania = code;                    // sprawdzi baza po wpisaniu imienia (RPC dolacz_kodem)
-    const r = await api.signUp(phoneEmail(norm!), pass, true);
+    const r = await api.signUp(phoneEmail(norm!), pass, true);   // hasło = WŁASNE z tego kroku, nigdy kod
     setBusy(false);
     if (r) {
       kodDoWyslania = null;
       setErr(r);
-      if (/już istnieje/.test(r)) setExists(true);
+      if (/już jest/.test(r)) setExists(true);
     }
   };
 
@@ -259,7 +267,7 @@ function FirstLogin({ api, onBack, onExists }: { api: EntryApi; onBack: () => vo
       <h2 id="haslo" className="text-xl font-bold">Ustal swoje hasło</h2>
       {/* menedżer haseł zapisze hasło pod numerem telefonu */}
       <input type="text" name="username" autoComplete="username" value={norm!.slice(2)} readOnly hidden />
-      <p className="text-base text-fg2">Numer: <strong>{norm!.slice(2).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}</strong>. Tym numerem i hasłem będziesz się logować.</p>
+      <p className="text-base text-fg2">Numer: <strong>{norm!.slice(2).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}</strong>. Tym numerem i hasłem będziesz się logować. Kod od prowadzącej sprawdzimy za chwilę — to nie jest Twoje hasło.</p>
       <label className={label} htmlFor="first-pass">Hasło (co najmniej 8 znaków)</label>
       <input id="first-pass" name="new-password" type="password" required minLength={8} autoComplete="new-password"
         value={pass} onChange={e => setPass(e.target.value)} className={input} />
@@ -497,49 +505,83 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 };
 
-/* ---------- PODGLĄD (demo, `?podglad=wejscie`): ten sam ekran wejścia bez bazy ---------- */
+/* ---------- PODGLĄD (demo, `?podglad=wejscie`): ten sam ekran wejścia bez bazy, symuluje prawdziwe konta ---------- */
 // Kod 12345 i dowolny numer są ZMYŚLONE i pokazane na ekranie — prawdziwego kodu nie ma w kodzie strony (podgląd jest publiczny).
+// Konta istnieją tylko w pamięci tej karty (przeładowanie = czysto): logowanie hasłem działa wyłącznie dla konta założonego
+// tu wcześniej; numer + 12345 → pełna ścieżka (hasło → imię → zasady → wejście); zły kod → komunikat jak z bazy.
 const DEMO_KOD = '12345';
+type DemoStage = 'onboarding' | 'waiting' | 'in';
+interface DemoKonto { pass: string; stage: DemoStage; name: string; left: number }
+const demoKonta = new Map<string, DemoKonto>();
+// Jedyny ślad w sessionStorage: „wszedł” na 10 s — przeżywa przeładowanie, które robi Service Worker przy PIERWSZYM wejściu
+// do aplikacji (UpdateGuard). Odczyt od razu go kasuje; ponowne otwarcie linku zawsze zaczyna od logowania.
+const DEMO_IN_KEY = 'terapia_podglad_wejscie';
+function demoWszedlPrzedChwila(): boolean {
+  try {
+    const t = Number(sessionStorage.getItem(DEMO_IN_KEY) ?? 0);
+    sessionStorage.removeItem(DEMO_IN_KEY);
+    return Date.now() - t < 10_000;
+  } catch { return false; }
+}
 
 const DemoEntry: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // „w aplikacji” pamiętane w karcie: pierwsze wejście do aplikacji instaluje Service Worker, a ten przeładowuje stronę
-  // (UpdateGuard) — bez tego podgląd wracałby do logowania. Kod NIE jest zapisywany.
-  const [stage, setStageRaw] = useState<'login' | 'onboarding' | 'waiting' | 'in'>(() => {
-    try { return sessionStorage.getItem('terapia_podglad_wejscie') === 'in' ? 'in' : 'login'; } catch { return 'login'; }
-  });
-  const setStage = (s: 'login' | 'onboarding' | 'waiting' | 'in') => {
-    try { if (s === 'in') sessionStorage.setItem('terapia_podglad_wejscie', 'in'); else sessionStorage.removeItem('terapia_podglad_wejscie'); } catch { /* ignoruj */ }
-    setStageRaw(s);
-  };
-  const [name, setName] = useState('');
-  const [left, setLeft] = useState(5);
+  const [inApp, setInApp] = useState(demoWszedlPrzedChwila);
+  const [who, setWho] = useState<string | null>(null);      // adres zalogowanego konta podglądu
+  const [, rerender] = useState(0);
   const [codeMsg, setCodeMsg] = useState<string | undefined>();
-  const tryCode = async (code: string) => {
-    if (code === DEMO_KOD) { setStage('in'); return; }
-    setStage('waiting');
-    if (left <= 0) { setCodeMsg(joinMessage({ wynik: 'zablokowane' }) ?? undefined); return; }   // jak baza: 5 błędów, potem koniec
-    setLeft(left - 1);
-    setCodeMsg(joinMessage({ wynik: 'nie_pasuje', pozostalo: left - 1 }) ?? undefined);
+  const konto = who ? demoKonta.get(who) : undefined;
+  const update = (patch: Partial<DemoKonto>) => { if (who && konto) { demoKonta.set(who, { ...konto, ...patch }); rerender(n => n + 1); } };
+  const wejdz = () => {
+    try { sessionStorage.setItem(DEMO_IN_KEY, String(Date.now())); } catch { /* ignoruj */ }
+    setInApp(true);
+  };
+  const tryCode = async (code: string) => {          // jak RPC dolacz_kodem: 5 nieudanych prób, potem koniec
+    if (!who || !konto) return;
+    if (konto.left <= 0) { update({ stage: 'waiting' }); setCodeMsg(joinMessage({ wynik: 'zablokowane' }) ?? undefined); return; }
+    if (code === DEMO_KOD) { update({ stage: 'in' }); setCodeMsg(undefined); wejdz(); return; }
+    update({ stage: 'waiting', left: konto.left - 1 });
+    setCodeMsg(joinMessage({ wynik: 'nie_pasuje', pozostalo: konto.left - 1 }) ?? undefined);
   };
   const api: EntryApi = {
     googleEnabled: true,
-    signIn: async () => { setStage('in'); return null; },
-    signUp: async (_e, _p, phone) => { if (!phone) return 'Podgląd: konto e-mailem nie działa — wybierz „Pierwsze logowanie”.'; setStage('onboarding'); return null; },
+    signIn: async (email, pass) => {
+      const k = demoKonta.get(email);
+      if (!k || k.pass !== pass) return human('Invalid login credentials', !!phoneFromEmail(email));
+      setWho(email); setCodeMsg(undefined);
+      if (k.stage === 'in') wejdz();
+      return null;
+    },
+    signUp: async (email, pass, phone) => {
+      if (!phone) return 'Podgląd: konto e-mailem działa tylko w wersji grupy — wpisz numer i kod.';
+      if (demoKonta.has(email)) return human('User already registered', true);
+      demoKonta.set(email, { pass, stage: 'onboarding', name: '', left: 5 });
+      setWho(email);
+      return null;
+    },
     sendLink: async () => 'Podgląd: linki nie są wysyłane.',
     google: async () => 'Podgląd: logowanie Google działa tylko w wersji grupy.',
   };
-  if (stage === 'in') return <Ctx.Provider value={DEMO_AUTH}>{children}</Ctx.Provider>;
-  if (stage === 'onboarding') return (
+  const signOut = () => { setWho(null); setCodeMsg(undefined); kodDoWyslania = null; };
+  if (inApp) return <Ctx.Provider value={DEMO_AUTH}>{children}</Ctx.Provider>;
+  if (konto?.stage === 'onboarding') return (
     <Screen>
-      <Onboarding initialName="" askContactEmail onDone={n => { setName(n); const k = kodDoWyslania; kodDoWyslania = null; void tryCode(k ?? ''); }} />
+      <Onboarding initialName="" askContactEmail onDone={n => {
+        update({ name: n });
+        const k = kodDoWyslania; kodDoWyslania = null;
+        if (k) void tryCode(k); else update({ stage: 'waiting' });
+      }} />
     </Screen>
   );
-  if (stage === 'waiting') return <WaitingScreen name={name} status="pending" codeMsg={codeMsg} onCode={tryCode} onSignOut={() => { setStage('login'); setCodeMsg(undefined); }} />;
+  if (konto?.stage === 'waiting') return <WaitingScreen name={konto.name} status="pending" codeMsg={codeMsg} onCode={tryCode} onSignOut={signOut} />;
   return (
     <LoginScreen api={api} banner={
-      <p className="mt-3 rounded-2xl border border-sky-400/30 bg-sky-500/10 p-3 text-sm text-fg2" data-testid="podglad">
-        <strong>Podgląd:</strong> kod {DEMO_KOD}, dowolny numer (9 cyfr), hasło min. 8 znaków. Nic nie jest zapisywane.
-      </p>
+      <div className="mt-3 rounded-2xl border border-sky-400/30 bg-sky-500/10 p-3 text-sm text-fg2" data-testid="podglad">
+        <p><strong>Podgląd:</strong> pierwsze logowanie = dowolny numer (9 cyfr) i kod {DEMO_KOD} w polu hasła. Konta żyją tylko w tej karcie,
+          nic nie jest zapisywane.</p>
+        <button type="button" className="tap mt-1 underline cursor-pointer" onClick={() => { demoKonta.clear(); signOut(); try { sessionStorage.removeItem(DEMO_IN_KEY); } catch { /* */ } rerender(n => n + 1); }}>
+          Zacznij od nowa
+        </button>
+      </div>
     } />
   );
 };
