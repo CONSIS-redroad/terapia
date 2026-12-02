@@ -924,6 +924,23 @@ def zbuduj(zip_path: Path, prywatne: Path, od: dt.date, bez_opisow: bool = False
             if sha in rej['pliki']:
                 P['duplikat_w_eksporcie'] += 1
                 continue
+            md5_pdf = hashlib.md5(surowe).hexdigest()
+            jest = next((j for j in k.get('juz_w_aplikacji') or [] if j.get('md5') == md5_pdf), None)
+            if jest:
+                # wpis ręczny (np. lektura z lektorem + praca domowa wgrane innym torem) — ani materiał, ani praca drugi raz
+                P['juz_w_aplikacji'] += 1
+                P['praca_domowa_juz_w_aplikacji'] += bool(praca and jest.get('praca_domowa'))
+                rej['pliki'][sha] = {'status': 'juz_w_aplikacji', 'z': jest.get('storage') or ''}
+                if praca and not jest.get('praca_domowa'):
+                    nast = harm.nastepne(dz) if dz else None
+                    hw = {'id': 'hw-' + sha[:16], 'rodzaj': 'praca_domowa', 'status': 'w_paczce' if dz and nast else 'do_decyzji',
+                          'title': ('Praca domowa: ' + (jest.get('tytul') or Path(nazwa).stem))[:200],
+                          'material': {'istniejacy': True, 'path': jest.get('storage')},
+                          'given': dz.isoformat() if dz else None, 'due': nast.isoformat() if nast else None,
+                          'wyslano': w.czas.isoformat(timespec='minutes')}
+                    pozycja(hw)
+                    P['praca_domowa'] += 1
+                continue
             inf = info_pdf(surowe)
             dup = duplikat_pdf(surowe, nazwa, inf, znane_pdf)
             tytul = re.sub(r'\s+', ' ', Path(nazwa).stem.replace('_', ' ')).strip()[:180] or 'Materiał z grupy'
@@ -1046,7 +1063,19 @@ def wgraj(prywatne: Path, ref: str) -> dict:
     mat_path = {r['path']: r['id'] for r in get('materials?select=id,path,url') if r.get('path')}
     mat_url = {r['url'] for r in get('materials?select=url') if r.get('url')}
     zdj = {r['path'] for r in get('meeting_photos?select=path')}
-    prace = {(r['given_meeting'], r['material_id']) for r in get('homework?select=given_meeting,material_id')}
+    prace = get('homework?select=given_meeting,title,material_id,archive_item_id')
+    lektury = {r['slug']: r['id'] for r in get('archive_items?select=id,slug') if r.get('slug')}
+
+    def praca_jest(g: str, tytul: str, mid: str | None, aid: str | None) -> bool:
+        """Przed utworzeniem pracy: czy te zajęcia (given_meeting) już mają pracę o tym tytule / materiale / lekturze."""
+        t = nazwa_norm(tytul.split(':', 1)[-1])
+        for r in prace:
+            if r['given_meeting'] != g:
+                continue
+            if (mid and r.get('material_id') == mid) or (aid and r.get('archive_item_id') == aid) \
+                    or (t and nazwa_norm((r.get('title') or '').split(':', 1)[-1]) == t):
+                return True
+        return False
 
     W: Counter = Counter()
     brak_zajec: set = set()
@@ -1079,12 +1108,20 @@ def wgraj(prywatne: Path, ref: str) -> dict:
         if it['status'] != 'w_paczce':
             continue
         g, d = zaj.get(it['given'] or ''), zaj.get(it['due'] or '')
-        mid = mat_path.get(it['material'].get('path') or '')
+        mpath = it['material'].get('path') or ''
+        mid = mat_path.get(mpath)
+        m_lek = re.match(r'^admin/archiwum/lektury/([^/]+)/', mpath)
+        aid = lektury.get(m_lek.group(1)) if m_lek else None
         if not (g and d):
             brak_zajec.update(x for x in (it['given'], it['due']) if x and x not in zaj)
             continue
-        if (g, mid) in prace or insert('homework', {'given_meeting': g, 'due_meeting': d, 'title': it['title'],
-                                                     'description': 'Z grupy WhatsApp.', 'material_id': mid}):
+        if praca_jest(g, it['title'], mid, aid):
+            koniec(it, 'juz_w_aplikacji')
+            continue
+        row = {'given_meeting': g, 'due_meeting': d, 'title': it['title'], 'description': 'Z grupy WhatsApp.',
+               'material_id': mid, 'archive_item_id': aid}
+        if insert('homework', row):
+            prace.append(row)
             koniec(it)
     for it in man['linki']:
         if it['url'] in mat_url or insert('materials', {'title': it['title'], 'kind': it['kind'], 'category': it['category'],

@@ -91,6 +91,11 @@ tego, co jest w Storage: oryginały sprzed OCR9 (`prywatne/zrodla_ocr9/`), paczk
 `prywatne/whatsapp/znane_storage.json` (`[{name, size, md5}]`). Zdjęcia: md5 albo 256-bitowy dHash (≤ 12 bitów różnicy, ta sama proporcja).
 Duplikat PDF-u od prowadzącej nadal daje pracę domową — wskazuje ISTNIEJĄCY materiał (`material.path`).
 
+**Już w aplikacji innym torem** (np. lektura z lektorem + praca domowa wgrane ręcznie): wpis w `prywatne/whatsapp/konfig.json` →
+`juz_w_aplikacji: [{md5 (oryginału z czatu), storage, praca_domowa: true}]` — taki PDF nie idzie ani jako materiał, ani do OCR9,
+a z `praca_domowa: true` także bez pracy (raport `juz_w_aplikacji`). Przy wgrywaniu, przed utworzeniem `homework`, importer sprawdza
+prace TYCH zajęć (`given_meeting`) po tytule (bez przedrostka), `material_id` i `archive_item_id` (lektura z `admin/archiwum/lektury/<slug>/`).
+
 **OCR9:** każdy nowy PDF przechodzi przez OCR9 — domyślnie na komputerze Tomka (`--ocr9 zdalnie`, kanon prowadzącego 02.12): kopia pod
 neutralną nazwą `wa-<sha>.pdf` do `Z:/OCR9/_tmp_terapia/`, `cli_mill.py --remote`, wynik `prywatne/whatsapp/ocr9/<stem>_ocr9_tomek.pdf`,
 folder na Z: od razu do kosza `rr-trash` (kosz lokalny `prywatne/_kosz_lokalny`). `--ocr9 lokalnie` = MSI (silnik zapasowy, bez

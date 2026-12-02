@@ -331,7 +331,7 @@ class TestNazwyNfdIWgrywanie(Wspolne):
         import wgraj_archiwum as w
         baza = {'meetings': [{'id': 'm1', 'starts_at': '2026-11-03T15:30:00+00:00'},
                              {'id': 'm2', 'starts_at': '2026-11-10T15:30:00+00:00'}],
-                'materials': [], 'meeting_photos': [], 'homework': []}
+                'materials': [], 'meeting_photos': [], 'homework': [], 'archive_items': []}
         storage: set = set()
 
         def http(method, url, headers, data=None, timeout=180):
@@ -406,3 +406,47 @@ class TestOcr9Kanon(Wspolne):
         self.assertEqual(self.ocr9_wywolan, 2)
         self.assertTrue((d / 'x_ocr9_tomek.pdf').is_file())
         self.assertEqual(len(r['ocr9_porownanie']), 1)
+
+
+class TestJuzWAplikacji(Wspolne):
+    def test_pdf_i_praca_z_konfiguracji_pomijane(self):
+        oryg = pdf(TEKST_B)
+        (self.pryw / 'whatsapp' / 'konfig.json').write_text(json.dumps({'juz_w_aplikacji': [
+            {'md5': hashlib.md5(oryg).hexdigest(), 'storage': 'admin/archiwum/lektury/x/oryginal-ocr9.pdf', 'praca_domowa': True}]}),
+            encoding='utf-8')
+        r = self.bieg([f'3.11.2026, 19:30 - {PROW}: a.pdf (załączony plik)', f'3.11.2026, 19:31 - {PROW}: b.pdf (załączony plik)'],
+                      {'a.pdf': oryg, 'b.pdf': pdf(TEKST_C)})
+        self.assertEqual(r['pdf']['juz_w_aplikacji'], 1)
+        self.assertEqual(r['pdf']['praca_domowa_juz_w_aplikacji'], 1)
+        self.assertEqual(r['pdf']['praca_domowa'], 1)            # tylko b.pdf
+        self.assertEqual(self.ocr9_wywolan, 1)                    # a.pdf nie idzie do OCR9
+
+    def test_wgrywanie_nie_dubluje_pracy_tych_zajec(self):
+        self.bieg([f'3.11.2026, 19:30 - {PROW}: lektura.pdf (załączony plik)', f'3.11.2026, 19:31 - {PROW}: inna.pdf (załączony plik)'],
+                  {'lektura.pdf': pdf(TEKST_B), 'inna.pdf': pdf(TEKST_C)})
+        import wgraj_archiwum as w
+        baza = {'meetings': [{'id': 'm1', 'starts_at': '2026-11-03T15:30:00+00:00'},
+                             {'id': 'm2', 'starts_at': '2026-11-10T15:30:00+00:00'}],
+                'materials': [], 'meeting_photos': [], 'archive_items': [],
+                'homework': [{'given_meeting': 'm1', 'title': 'Praca domowa: Lektura', 'material_id': None,
+                              'archive_item_id': 'a1'}]}
+
+        def http(method, url, headers, data=None, timeout=180):
+            if '/storage/v1/object/' in url:
+                return 200, {}
+            tab = url.split('/rest/v1/')[1].split('?')[0]
+            if method == 'GET':
+                return 200, list(baza[tab])
+            row = json.loads(data)
+            row['id'] = f'{tab}-{len(baza[tab]) + 1}'
+            baza[tab].append(row)
+            return 201, [row]
+
+        stare = (w._http, w.secret_key)
+        w._http, w.secret_key = http, (lambda ref: 'atrapa')
+        try:
+            r = wi.wgraj(self.pryw, 'atrapa')
+        finally:
+            w._http, w.secret_key = stare
+        self.assertEqual(len(baza['homework']), 2)                # „lektura” była (po tytule) — dodana tylko „inna”
+        self.assertEqual(r['praca_domowa_juz_w_aplikacji'], 1)
