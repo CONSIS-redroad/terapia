@@ -92,6 +92,9 @@ def main() -> int:
             lid.fill(TEL); lpw.fill('11111'); zaloguj.click()
             ok(pg.get_by_role('heading', name='Ustal swoje hasło').is_visible(), f'{tag}: numer + 5 cyfr w głównym formularzu → „Ustal swoje hasło”')
             ok(pg.locator('header').count() == 0, f'{tag}: po numerze + kodzie NIE ma aplikacji')
+            ok(pg.locator('#login-pass').input_value() == '' and pg.locator('#login-pass').count() == 1,
+               f'{tag}: ADW-6 — formularz logowania został (ukryty), pole hasła wyczyszczone z kodu')
+            ok(pg.locator('#first-code').count() == 0 or pg.locator('#first-code').get_attribute('autocomplete') == 'one-time-code', f'{tag}: pole kodu one-time-code')
             hidden_user = pg.locator('form input[name=username][hidden]')
             ok(hidden_user.get_attribute('value') == TEL.replace(' ', '') and hidden_user.get_attribute('autocomplete') == 'username',
                f'{tag}: ukryty username = numer (menedżer haseł)')

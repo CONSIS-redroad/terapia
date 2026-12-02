@@ -28,17 +28,26 @@ const errText = (m: string) =>
     : /tylko właściciel/.test(m) ? 'Numer zwalnia tylko właściciel grupy (usuwa przy tym stare konto).'
       : /duplicate|already exists|23505/.test(m) ? 'Ten numer już jest na liście.' : /network|fetch/i.test(m) ? 'Brak połączenia — spróbuj za chwilę.' : m;
 
-/** Kasuje pliki kont (folder = id osoby) przez Storage API. Zwraca liczbę plików, których nie udało się usunąć. */
+/** Kasuje pliki kont (folder = id osoby) przez Storage API, stronami po 100 (bez limitu 1000), i odhacza konto w kolejce
+ *  `do_sprzatniecia` (migracja 0017, ADW-3) dopiero, gdy folder jest pusty. Zwraca liczbę kont, których nie udało się sprzątnąć. */
 async function usunPlikiKont(ids: string[]): Promise<number> {
   let bledy = 0;
+  const st = supabase!.storage.from(FILES_BUCKET);
   for (const id of ids) {
-    const st = supabase!.storage.from(FILES_BUCKET);
-    const l = await st.list(id, { limit: 1000 });
-    if (l.error) { bledy++; continue; }
-    const sciezki = (l.data ?? []).filter(o => o.id).map(o => `${id}/${o.name}`);   // pliki czatu leżą płasko w <id>/
-    if (!sciezki.length) continue;
-    const r = await st.remove(sciezki);
-    if (r.error) bledy += sciezki.length;
+    let ok = true;
+    for (let runda = 0; runda < 200; runda++) {          // ≤ 20 000 plików; limit 40 MB/osobę i tak nie pozwala na więcej
+      const l = await st.list(id, { limit: 100, offset: 0 });   // po usunięciu strona przesuwa się sama — zawsze od 0
+      if (l.error) { ok = false; break; }
+      const sciezki = (l.data ?? []).filter(o => o.id).map(o => `${id}/${o.name}`);   // pliki czatu leżą płasko w <id>/
+      if (!sciezki.length) break;
+      const r = await st.remove(sciezki);
+      if (r.error) { ok = false; break; }
+    }
+    if (ok) {
+      const d = await supabase!.from('do_sprzatniecia').delete().eq('user_id', id);
+      if (d.error) ok = false;
+    }
+    if (!ok) bledy++;
   }
   return bledy;
 }
@@ -53,17 +62,24 @@ export const KodGrupyAdmin: React.FC = () => {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [brak0017, setBrak0017] = useState(false);
+  const [zalegle, setZalegle] = useState<string[]>([]);   // konta usunięte, których pliki czekają na skasowanie
 
   const load = useCallback(async () => {
     if (!live) return;
-    const [s, n] = await Promise.all([
+    const [s, n, z] = await Promise.all([
       supabase!.rpc('kod_grupy_stan'),
       supabase!.from('phone_invites').select('phone,label,added_at,used_by,used_at,zablokowany').order('added_at'),
+      supabase!.from('do_sprzatniecia').select('user_id'),
     ]);
     if (s.error && /kod_grupy_stan|does not exist|404|schema cache/i.test(s.error.message)) { setBrak0017(true); return; }
     if (!s.error) setStan(((s.data as Stan[]) ?? [])[0] ?? null);
     if (!n.error) setNumery((n.data as Numer[]) ?? []);
+    if (!z.error) setZalegle(((z.data as Array<{ user_id: string }>) ?? []).map(r => r.user_id));
   }, []);
+  const posprzataj = () => void run(async () => {
+    const b = await usunPlikiKont(zalegle);
+    return b ? `Nie udało się posprzątać plików ${b} kont — spróbuj ponownie.` : null;
+  }, 'Pliki usuniętych kont skasowane.');
   useEffect(() => { void load(); }, [load]);
 
   const run = async (fn: () => Promise<string | null>, ok: string) => {
@@ -128,7 +144,7 @@ export const KodGrupyAdmin: React.FC = () => {
       if (r.error) return r.error.message;
       // RODO (adwersarz F5): pliki usuniętego konta z czatu (group-files/<id>/…) — baza nie może ich skasować, robi to Storage API
       const zostalo = await usunPlikiKont((r.data as string[] | null) ?? []);
-      return zostalo ? `Konto usunięte, ale ${zostalo} plików nie udało się skasować — spróbuj „Zwolnij” jeszcze raz albo usuń je w panelu Supabase (Storage → group-files).` : null;
+      return zostalo ? 'Konto usunięte, ale plików nie udało się skasować — są w „Zaległe sprzątanie plików”, stuknij „Posprzątaj”.' : null;
     }, 'Numer zwolniony, stare konto i jego pliki usunięte.');
   };
   const odblokuj = (n: Numer) => {
@@ -194,6 +210,12 @@ export const KodGrupyAdmin: React.FC = () => {
         </form>
         <p className="text-xs text-mut">„Zwolnij” (tylko właściciel) usuwa stare konto numeru i jego pliki — np. gdy ktoś zapomniał hasła i nie podał e-maila. Zablokowanie osoby blokuje też jej numer.</p>
       </div>
+      {zalegle.length > 0 && (
+        <div className={`${box} flex flex-wrap items-center gap-2`}>
+          <span className="flex-1 min-w-[10rem] text-sm text-warn">Zaległe sprzątanie plików: {zalegle.length} usuniętych kont ma jeszcze pliki z czatu.</span>
+          <button type="button" className={primary} onClick={posprzataj} disabled={busy}>Posprzątaj</button>
+        </div>
+      )}
       {msg && <p className={`text-sm ${msg.ok ? 'text-ok' : 'text-bad'}`} role="status">{msg.text}</p>}
     </div>
   );

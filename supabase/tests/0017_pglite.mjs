@@ -310,6 +310,11 @@ async function suite(sql17, quiet = false) {
       (select count(*)::int from public.members where id = '${T1}') m, (select used_by from public.phone_invites where phone = '${tel(1)}') ub,
       (select zablokowany from public.phone_invites where phone = '${tel(1)}') z, (select count(*)::int from public.kod_grupy_proby where phone = '${tel(1)}') p`, 'ok',
     { check: r => r[0].u === 0 && r[0].m === 0 && r[0].ub === null && r[0].z === false && r[0].p === 0 });
+  await x('ADW-3: id usuniętego konta w kolejce sprzątania plików (ta sama transakcja)', `select user_id, phone from public.do_sprzatniecia`, 'ok',
+    { ...OWNER, check: r => r.length === 1 && r[0].user_id === T1 && r[0].phone === tel(1) });
+  await x('ADW-3: uczestnik nie widzi kolejki sprzątania', `select * from public.do_sprzatniecia`, 'ok', { ...ALA, check: r => r.length === 0 });
+  await x('ADW-3: anon nie czyta kolejki', `select * from public.do_sprzatniecia`, '42501', { role: 'anon' });
+  await x('ADW-3: panel odhacza sprzątnięte', `delete from public.do_sprzatniecia where user_id = '${T1}' returning user_id`, 'ok', { ...OWNER, check: r => r.length === 1 });
   await x('nowe konto na zwolniony numer: auth.users przyjmuje adres', `insert into auth.users values ('${T1N}', '${mail(1)}')`, 'ok');
   await x('nowe konto: wpis', `insert into public.members(id, name) values ('${T1N}', 'Ola')`, 'ok', as(T1N, mail(1)));
   await x('nowe konto + dobry kod → ok', DOL(KOD), 'ok', { ...as(T1N, mail(1)), check: r => J(r).wynik === 'ok' });
@@ -337,6 +342,21 @@ async function suite(sql17, quiet = false) {
   await x('[bez wyzwalacza] S4: nowe konto D: wpis', `insert into public.members(id, name) values ('${U(77)}', 'Dorota2')`, 'ok', as(U(77), mail(7)));
   await x('[bez wyzwalacza] S4: nowe konto D + dobry kod → nie_pasuje (numer zablokowany)', DOL(KOD), 'ok',
     { ...as(U(77), mail(7)), check: r => J(r).wynik === 'nie_pasuje' });
+  // ADW-5: dopasowanie po przypiętym numerze — członek grupy z podmienionym adresem nie znika
+  await db.exec(`insert into public.phone_invites(phone) values ('${tel(8)}'), ('${tel(9)}')`);
+  await x('[bez wyzwalacza] ADW-5: Ala (w grupie) przyjmuje adres wolnego numeru z listy', `update auth.users set email = '${mail(8)}' where id = '${A}'`, 'ok');
+  await x('[bez wyzwalacza] ADW-5: „Zwolnij” tego numeru nie usuwa Ali', `select public.zwolnij_numer('${tel(8)}') n`, 'ok', { ...OWNER, check: r => r[0].n.length === 0 });
+  await x('[bez wyzwalacza] ADW-5: konto i wpis Ali są', `select (select count(*)::int from auth.users where id = '${A}') u, (select count(*)::int from public.members where id = '${A}') m`, 'ok',
+    { check: r => r[0].u === 1 && r[0].m === 1 });
+  await db.exec(`insert into auth.users values ('${U(90)}', '${mail(9)}')`);
+  await x('konto zajmujące numer bez wpisu w grupie → „Zwolnij” je usuwa', `select public.zwolnij_numer('${tel(9)}') n`, 'ok',
+    { ...OWNER, check: r => r[0].n.length === 1 && r[0].n[0] === U(90) });
+  // po terminie kodu (od środy): nowe wejście kodem nie działa, wpuszczeni dalej są w grupie (logowanie hasłem bez zmian)
+  await x('po terminie: kod na wczoraj', `update public.kod_grupy set wazny_do = ${DZIS_PL} - 1, aktywny = true`, 'ok');
+  await db.exec(`insert into auth.users values ('${U(95)}', '${mail(10)}'); insert into public.phone_invites(phone) values ('${tel(10)}')`);
+  await x('po terminie: wpis nowej osoby', `insert into public.members(id, name) values ('${U(95)}', 'Spóźniona')`, 'ok', as(U(95), mail(10)));
+  await x('po terminie: numer z listy + dobry kod → nieaktywny (nie wejdzie)', DOL(KOD), 'ok', { ...as(U(95), mail(10)), check: r => J(r).wynik === 'nieaktywny' });
+  await x('po terminie: wpuszczona wcześniej osoba dalej jest w grupie', `select public.is_member() m`, 'ok', { ...as(T1N, mail(1)), check: r => r[0].m === true });
   await db.close();
   return results;
 }
@@ -359,6 +379,10 @@ const MUT = [
   ['skrót czytelny (bez revoke tabel)', s => s.replace('revoke all on public.kod_grupy, public.kod_grupy_proby from public, anon, authenticated;', ''),
     'authenticated: SELECT skrótu kodu → brak prawa'],
   ['bez limitu na numer', s => s.replace('if v_bledy_numer >= 5 then', 'if false then'), 'T2 po 5 błędach + DOBRY kod → zablokowane'],
+  ['ADW-5: zwolnij dopasowuje po samym adresie', s => s.replace(/      or \(lower\(u\.email\) = 'tel' \|\| p_phone \|\| '@terapia\.invalid'\n          and not exists \(select 1 from public\.members m where m\.id = u\.id\)\);/,
+    "      or lower(u.email) = 'tel' || p_phone || '@terapia.invalid';"), '[bez wyzwalacza] ADW-5: „Zwolnij” tego numeru nie usuwa Ali'],
+  ['ADW-3: zwolnij bez kolejki sprzątania', s => s.replace(/  insert into public\.do_sprzatniecia \(user_id, phone\) select unnest\(v_ids\), p_phone on conflict do nothing;\n/, ''),
+    'ADW-3: id usuniętego konta w kolejce sprzątania plików (ta sama transakcja)'],
   ['used_by bez unique', s => s.replace('used_by uuid unique references', 'used_by uuid references'),
     'wyścig na poziomie bazy: drugie used_by na to samo konto → unikalność'],
   ['numer bez unikalności członkostwa', s => s.replace(/create unique index if not exists members_telefon_unique[^\n]*\n/, ''),
@@ -371,7 +395,7 @@ const MUT = [
   ['guard: bez old.id = auth.uid()', s => s.replace('= old.id::text and old.id = auth.uid()', '= old.id::text'),
     'znacznik kodu bez zgodnej sesji nie wpuszcza (guard: old.id = auth.uid())'],
   ['jwt_telefon bez kotwicy ^', s => s.replace("from '^tel(48", "from 'tel(48"), 'adres z przedrostkiem przed „tel…” nie jest numerem'],
-  ['zwolnij: bez ochrony konta admina', s => s.replace(/  if exists \(select 1 from auth\.users u join public\.admins a[\s\S]*?end if;\n  delete from auth\.users/, '  delete from auth.users'),
+  ['zwolnij: bez ochrony konta admina', s => s.replace(/  if exists \(select 1 from auth\.users u join public\.admins a[\s\S]*?end if;\n  insert into public\.do_sprzatniecia/, '  insert into public.do_sprzatniecia'),
     'konto admina z adresem numeru nie do zwolnienia'],
   ['bez wyzwalacza na auth.users', s => s.replace(/  create trigger terapia_telefon_staly[\s\S]*?execute function public\.auth_users_telefon_staly\(\);\n/, ''),
     'S1: zmiana adresu Z numeru na inny → odrzucona'],
@@ -384,6 +408,8 @@ let mutBad = 0;
 for (const [name, f, label] of MUT) {
   const m = f(sql0017);
   if (m === sql0017) { console.log('MUTACJA NIE ZASTOSOWANA (wzorzec nie pasuje):', name); mutBad++; continue; }
+  // etykieta musi przechodzić na czystej migracji — inaczej „wykrycie” byłoby fałszywe (lekcja z rundy 1)
+  if (res.get(label) !== true) { console.log('MUTACJA BEZ WAŻNEGO TESTU:', name, label); mutBad++; continue; }
   const r = await suite(m, true);
   const caught = r.get(label) === false;
   if (!caught) mutBad++;

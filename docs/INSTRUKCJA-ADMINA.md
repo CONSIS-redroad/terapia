@@ -122,6 +122,8 @@ Możesz też poprosić AI (np. Claude) z otwartym plikiem: „przenieś zajęcia
 4. Kod sam się wyłącza po 100 błędnych próbach — zobaczysz powód; ustaw nowy. Numer po 5 błędach czeka na Ciebie (wpuść ręcznie).
    Zablokowanie osoby blokuje też jej numer („Odblokuj” przy numerze). Ktoś zapomniał hasła i nie podał e-maila →
    „Zwolnij” przy jego numerze (tylko właściciel; usuwa stare konto i jego pliki) — osoba zakłada konto od nowa.
+5. Gdyby po „Zwolnij” zostały pliki (np. zerwane połączenie), panel pokaże „Zaległe sprzątanie plików” — stuknij „Posprzątaj”.
+6. Od środy 09.12 kod sam nie działa — nikt nowy nie wejdzie numerem; wpuszczeni logują się numerem i hasłem jak dotąd.
 
 ---
 

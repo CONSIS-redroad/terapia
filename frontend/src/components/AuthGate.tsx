@@ -134,7 +134,11 @@ function LoginScreen({ api, banner }: { api: EntryApi; banner?: React.ReactNode 
       <div className={card}>
         <h1 className="text-2xl font-extrabold">Wejście do grupy</h1>
         {banner}
-        {view === 'login' && <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={f => { setFirst(f ?? null); go('first'); }} />}
+        {/* ADW-6: formularz logowania NIE znika po „numer + kod” (tylko się chowa, pole hasła wyczyszczone) — menedżer haseł
+            proponuje zapis, gdy wysłany formularz znika; zapisze dopiero prawdziwe hasło z kroku „Ustal swoje hasło” (new-password) */}
+        <div hidden={view !== 'login'}>
+          <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={f => { setFirst(f ?? null); go('first'); }} />
+        </div>
         {view === 'first' && <FirstLogin key={first ? 'z-formularza' : 'osobno'} api={api} initial={first}
           onBack={() => { setFirst(null); go('login'); }} onExists={id => { setLoginId(id); setFirst(null); go('login'); }} />}
         {view === 'email-signup' && <EmailSignup api={api} onBack={() => go('login')} />}
@@ -179,7 +183,10 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: {
     const intent = classifyLogin(loginId, pass);
     if (intent.kind === 'error') { setErr(intent.error); return; }
     // numer + 5 cyfr = pierwsze logowanie: dalej ustawienie WŁASNEGO hasła; kod idzie tylko do dolacz_kodem
-    if (intent.kind === 'first') { setPass(''); onFirst({ tel: intent.phone.slice(2), kod: intent.code }); return; }
+    if (intent.kind === 'first') {
+      const pole = (e.currentTarget as HTMLFormElement).elements.namedItem('password');
+      if (pole instanceof HTMLInputElement) pole.value = '';   // od razu w DOM, zanim menedżer haseł odczyta pole (ADW-6)
+      setPass(''); onFirst({ tel: intent.phone.slice(2), kod: intent.code }); return; }
     setBusy(true);
     const r = await api.signIn(intent.email, pass);
     setBusy(false);
@@ -254,7 +261,7 @@ function FirstLogin({ api, initial, onBack, onExists }: {
       <input id="first-tel" name="username" type="tel" inputMode="tel" required autoComplete="username"
         value={tel} onChange={e => setTel(e.target.value)} className={input} placeholder="numer telefonu (9 cyfr)" />
       <label className={label} htmlFor="first-code">Kod grupy (5 cyfr)</label>
-      <input id="first-code" name="kod-grupy" type="text" inputMode="numeric" required autoComplete="off" maxLength={7} pattern="[0-9 ]*"
+      <input id="first-code" name="kod-grupy" type="text" inputMode="numeric" required autoComplete="one-time-code" maxLength={7} pattern="[0-9 ]*"
         value={kod} onChange={e => setKod(e.target.value)} className={`${input} tracking-[0.3em]`} />
       <button type="submit" className={btnPrimary}>Dalej</button>
       {err && <p role="alert" className="text-sm text-warn">{err}</p>}
@@ -351,7 +358,7 @@ function CodeForm({ onSubmit }: { onSubmit: (code: string) => Promise<void> }) {
     <form className="mt-4 flex flex-col gap-2" onSubmit={async e => { e.preventDefault(); if (!code) return; setBusy(true); await onSubmit(code); setBusy(false); setKod(''); }}>
       <label className={label} htmlFor="wait-code">Masz kod grupy od prowadzącej? Wpisz go (5 cyfr)</label>
       <div className="flex gap-2">
-        <input id="wait-code" name="kod-grupy" type="text" inputMode="numeric" autoComplete="off" maxLength={7} value={kod} onChange={e => setKod(e.target.value)}
+        <input id="wait-code" name="kod-grupy" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={7} value={kod} onChange={e => setKod(e.target.value)}
           className={`${input} min-w-0 flex-1 tracking-[0.3em]`} />
         <button type="submit" className="tap shrink-0 rounded-xl px-4 text-base font-semibold border bg-sky-500/20 border-sky-400/30 text-acc cursor-pointer disabled:opacity-40" disabled={busy || !code}>
           {busy ? '…' : 'Wejdź'}

@@ -144,6 +144,13 @@ Testy bazy: `cd supabase/tests && npm install && npm test`.
 
 **Adwersarz 02.12 (F1–F6) — poprawione w tej gałęzi**, scenariusze S1–S4 na stałe w `supabase/tests/0017_pglite.mjs`.
 
+**Adwersarz runda 2:** ADW-3, ADW-5, ADW-6 poprawione; ADW-1, ADW-2, ADW-4 — ryzyka zaakceptowane przez prowadzącego 02.12 19:48
+(D044 p. 10; 12 osób, kod do 08.12). Wersja z funkcją Edge (konto dopiero po sprawdzeniu numeru i kodu) — odłożona.
+
+**Po wtorku (od 09.12):** kod sam przestaje działać (data „ważny do”) — nikt nowy nie wejdzie numerem, wpuszczeni logują się
+numerem i hasłem jak dotąd. Gdy prowadzący zdecyduje „koniec”: panel → „Wyłącz kod” (albo nie ustawiać nowego). Zaległe pliki
+po „Zwolnij” — panel pokazuje „Zaległe sprzątanie plików” → „Posprzątaj”.
+
 **Otwarte po wdrożeniu:** (a) Google bez zaproszenia nie wchodzi kodem (D044 p. 4) — gdyby prowadzący chciał inaczej, to jedna gałąź
 w `dolacz_kodem`; (b) rejestracja na zajęty numer mówi „konto istnieje” (D044, znane ryzyko); (c) po terminie kodu osoby z listy
 wpuszcza admin ręcznie („Czekają na wpuszczenie”).

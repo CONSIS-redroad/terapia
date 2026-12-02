@@ -298,9 +298,24 @@ begin
   return jsonb_build_object('wynik', 'ok');
 end $$;
 
+-- ───────── kolejka sprzątania plików po zwolnieniu numeru (adwersarz runda 2, ADW-3) ─────────
+-- Konto znika w transakcji RPC, a jego pliki (group-files/<id>/…) kasuje dopiero panel przez Storage API. Gdyby panel padł
+-- w połowie, id zostaje tutaj — panel pokazuje zaległe i sprząta je ponownie (z paginacją), potem odhacza.
+create table if not exists public.do_sprzatniecia (
+  user_id uuid primary key,
+  phone text,
+  at timestamptz not null default now()
+);
+alter table public.do_sprzatniecia enable row level security;
+revoke all on public.do_sprzatniecia from public, anon, authenticated;
+grant select, delete on public.do_sprzatniecia to authenticated;
+drop policy if exists do_sprzatniecia_admin on public.do_sprzatniecia;
+create policy do_sprzatniecia_admin on public.do_sprzatniecia for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+
 -- ───────── właściciel: zwolnij numer = usuń konto(a) tego numeru + numer znów wolny (jedna transakcja) ─────────
--- Dla „zapomniała hasła i nie podała maila” albo gdy ktoś obcy zajął numer kontem. Zwraca id usuniętych kont —
--- panel kasuje ich pliki z bucketu group-files (F5). Osoba zakłada konto od nowa (numer + kod albo admin ręcznie).
+-- Dla „zapomniała hasła i nie podała maila” albo gdy ktoś obcy zajął numer kontem. Zwraca id usuniętych kont i zapisuje je
+-- w `do_sprzatniecia` — panel kasuje ich pliki z bucketu group-files (F5, ADW-3). Osoba zakłada konto od nowa.
 drop function if exists public.zwolnij_numer(text);
 create function public.zwolnij_numer(p_phone text) returns uuid[]
 language plpgsql security definer set search_path = '' as $$
@@ -315,13 +330,17 @@ begin
   if not exists (select 1 from public.phone_invites where phone = p_phone) then
     raise exception 'Tego numeru nie ma na liście' using errcode = '22023';
   end if;
+  -- ADW-5: członek grupy dopasowany WYŁĄCZNIE po przypiętym numerze (members.telefon) i used_by; po samym adresie tylko
+  -- konto BEZ wpisu w grupie (zajęte rejestracją, nigdy nie weszło) — nikt z grupy nie zniknie przez podmieniony adres
   select coalesce(array_agg(u.id), '{}') into v_ids from auth.users u
-   where lower(u.email) = 'tel' || p_phone || '@terapia.invalid'
+   where u.id in (select m.id from public.members m where m.telefon = p_phone)
       or u.id = (select i.used_by from public.phone_invites i where i.phone = p_phone)
-      or u.id in (select m.id from public.members m where m.telefon = p_phone);
+      or (lower(u.email) = 'tel' || p_phone || '@terapia.invalid'
+          and not exists (select 1 from public.members m where m.id = u.id));
   if exists (select 1 from auth.users u join public.admins a on a.email = lower(u.email) where u.id = any (v_ids)) then
     raise exception 'To konto admina — nie zwalniam' using errcode = '42501';
   end if;
+  insert into public.do_sprzatniecia (user_id, phone) select unnest(v_ids), p_phone on conflict do nothing;
   delete from auth.users u where u.id = any (v_ids);   -- kaskada: members (→ blokada numeru), notatki, zgody
   delete from public.kod_grupy_proby where phone = p_phone;   -- nowa osoba na tym numerze zaczyna z pełną pulą prób
   perform set_config('terapia.telefon_sys', 'on', true);
