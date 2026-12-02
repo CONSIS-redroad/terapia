@@ -79,10 +79,12 @@ python tools/import/whatsapp_import.py --wgraj --zgoda-prowadzacego   # wgranie 
 
 | Z czatu | Do aplikacji | Reguła |
 |---|---|---|
-| zdjęcie | `meeting_photos` zajęć, ścieżka `admin/zajecia/<data>/wa-<sha>.jpg` | wysłane w dniu zajęć po godz. rozpoczęcia albo do 2 dni później; bez zajęć → `paczka/do_decyzji/` |
+| zdjęcie | `meeting_photos` zajęć, ścieżka `admin/zajecia/<data>/wa-<sha>.jpg` | zajęcia z dnia wysłania, a gdy tego dnia ich nie było — najbliższe POPRZEDNIE (prowadzący 19:48: „po datach wiadomo”); odwołane z `konfig.zajecia.odwolane`; przy wgrywaniu daty z bazy |
 | link | `materials` z `url` (YouTube/Vimeo → `video`/`film`, podcasty → `audio`/`podcast`, reszta → `link`/`inne`) | duplikat = ten sam znormalizowany adres; zaproszenia WhatsApp, Dysk, spotkania online — pomijane |
 | PDF od prowadzącej | `materials` (PDF) + `homework` (`material_id`, 0013): rozdanie = zajęcia z dnia / poprzednie, termin = następne | prowadząca = klucz (skrót) w `prywatne/whatsapp/konfig.json`, wykryta jako nadawca z największą liczbą PDF-ów |
 | inny PDF | `materials` (PDF, `admin/materials/wa-<sha>.pdf`) | |
+| nowy PDF z tekstem | + lektura czytnika `archive_items` (slug `wa-…`), praca domowa wskazuje `material_id` i `archive_item_id` | sekcje z nagłówków (rozmiar ≥ 1,25 × tekst główny), bez numerów stron, stopek, adresów, WERSALIKÓW; raport `lektury_mp3` = znaki (nagranie MP3 robi prowadzący w ElevenLabs) |
+| PDF już w aplikacji bez OCR9 | plan podmiany `podmiany_ocr9` → `ocr9_zrodla.py <ścieżka> --podmien --zdalnie` | w aplikacji ZAWSZE wersja po OCR9; nieznana ścieżka szukana przy wgrywaniu po md5 |
 | film mp4 | nic (świadomie pominięty, prowadzący 02.12) | zapamiętany w rejestrze |
 | rozmowa tekstowa | nic (tylko liczona) | propozycja w D045 |
 
