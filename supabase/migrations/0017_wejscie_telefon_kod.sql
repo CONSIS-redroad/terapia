@@ -94,6 +94,30 @@ drop policy if exists phone_invites_admin_all on public.phone_invites;
 create policy phone_invites_admin_all on public.phone_invites for all to authenticated
   using (public.is_admin()) with check (public.is_admin());
 
+-- ───────── admin z kontem TELEFONICZNYM (prowadzący 02.12 20:07: współprowadząca wchodzi numerem + kodem) ─────────
+-- Rejestracja jest otwarta (D025), więc sam adres `tel…@terapia.invalid` w tokenie niczego nie dowodzi — ktoś znający numer
+-- mógłby założyć konto na ten adres i z wpisem w `admins` od razu zostać adminem. Adres syntetyczny daje admina TYLKO,
+-- gdy numer jest zużyty przez TO konto (used_by: wejście przez listę + kod albo przypięcie przez admina).
+-- Adresy zwykłe (Google / e-mail) — bez zmian względem 0001/0012.
+create or replace function public.jwt_email_zaufany() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.jwt_email() !~ '@terapia\.invalid$'
+      or exists (select 1 from public.phone_invites i
+                  where i.used_by = auth.uid() and 'tel' || i.phone || '@terapia.invalid' = public.jwt_email())
+$$;
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.admins a where a.email = public.jwt_email() and public.jwt_email() <> '')
+     and public.jwt_email_zaufany()
+$$;
+create or replace function public.is_owner() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.admins a where a.email = public.jwt_email() and public.jwt_email() <> '' and a.can_wipe)
+     and public.jwt_email_zaufany()
+$$;
+revoke execute on function public.jwt_email_zaufany() from public, anon;
+grant execute on function public.jwt_email_zaufany(), public.is_admin(), public.is_owner() to authenticated;
+
 -- kto dodał i kto użył ustawia baza; admin z formularza zmienia podpis i blokadę
 create or replace function public.phone_invites_guard() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -191,7 +215,8 @@ begin
       end if;
     end if;
     new.id := old.id; new.joined_at := old.joined_at;
-    new.telefon := old.telefon;                 -- 0017: numer nie do zmiany (także przez admina)
+    -- 0017: numer nie do zmiany (także przez admina z formularza); przypina/odpina tylko przypisz_numer / zwolnij_numer
+    if current_setting('terapia.telefon_sys', true) is distinct from 'on' then new.telefon := old.telefon; end if;
   end if;
   new.name := btrim(new.name);
   return new;
@@ -319,7 +344,7 @@ create policy do_sprzatniecia_admin on public.do_sprzatniecia for all to authent
 drop function if exists public.zwolnij_numer(text);
 create function public.zwolnij_numer(p_phone text) returns uuid[]
 language plpgsql security definer set search_path = '' as $$
-declare v_ids uuid[];
+declare v_ids uuid[]; v_odepnij uuid[];
 begin
   if not public.is_owner() then
     raise exception 'Numer zwalnia tylko właściciel grupy (usuwa przy tym stare konto)' using errcode = '42501';
@@ -332,7 +357,12 @@ begin
   end if;
   -- ADW-5: członek grupy dopasowany WYŁĄCZNIE po przypiętym numerze (members.telefon) i used_by; po samym adresie tylko
   -- konto BEZ wpisu w grupie (zajęte rejestracją, nigdy nie weszło) — nikt z grupy nie zniknie przez podmieniony adres
-  select coalesce(array_agg(u.id), '{}') into v_ids from auth.users u
+  -- Konta TELEFONICZNE (adres syntetyczny) są usuwane; konta e-mail / Google z przypiętym numerem (osoby sprzed 0017,
+  -- przypisz_numer) tylko ODPINANE: mają własny sposób logowania, a „Zwolnij” to akcja o numerze, nie o osobie —
+  -- usunięcie członka grupy zostaje osobną, świadomą akcją właściciela („Usuń z grupy”).
+  select coalesce(array_agg(u.id) filter (where lower(coalesce(u.email, '')) like '%@terapia.invalid'), '{}'),
+         coalesce(array_agg(u.id) filter (where lower(coalesce(u.email, '')) not like '%@terapia.invalid'), '{}')
+    into v_ids, v_odepnij from auth.users u
    where u.id in (select m.id from public.members m where m.telefon = p_phone)
       or u.id = (select i.used_by from public.phone_invites i where i.phone = p_phone)
       or (lower(u.email) = 'tel' || p_phone || '@terapia.invalid'
@@ -344,9 +374,42 @@ begin
   delete from auth.users u where u.id = any (v_ids);   -- kaskada: members (→ blokada numeru), notatki, zgody
   delete from public.kod_grupy_proby where phone = p_phone;   -- nowa osoba na tym numerze zaczyna z pełną pulą prób
   perform set_config('terapia.telefon_sys', 'on', true);
+  update public.members set telefon = null where id = any (v_odepnij);
   update public.phone_invites set used_by = null, used_at = null, zablokowany = false where phone = p_phone;
   perform set_config('terapia.telefon_sys', '', true);
   return v_ids;
+end $$;
+
+-- ───────── admin: przypisz numer z listy do ISTNIEJĄCEJ osoby (konta sprzed 0017: e-mail / Google) ─────────
+-- Prowadzący 02.12 20:05: trzy osoby mają już konta, ich numery będą na liście. Przypięcie = members.telefon + numer zużyty
+-- przez tę osobę — „numer + kod” na ten numer nie założy drugiego członkostwa (unikalny members.telefon), a dolacz_kodem
+-- nie znajdzie wolnego numeru. Osoba loguje się jak dotąd.
+create or replace function public.przypisz_numer(p_member uuid, p_phone text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_n int;
+begin
+  if not public.is_admin() then
+    raise exception 'Numer przypisuje tylko admin' using errcode = '42501';
+  end if;
+  if p_phone is null or p_phone !~ '^48[1-9][0-9]{8}$' then
+    raise exception 'Numer w postaci 48 + 9 cyfr' using errcode = '22023';
+  end if;
+  if not exists (select 1 from public.members m where m.id = p_member) then
+    raise exception 'Nie ma takiej osoby w grupie' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.members m where m.id = p_member and m.telefon is not null) then
+    raise exception 'Ta osoba ma już przypisany numer' using errcode = '22023';
+  end if;
+  perform set_config('terapia.telefon_sys', 'on', true);
+  update public.phone_invites set used_by = p_member, used_at = now(), zablokowany = false
+   where phone = p_phone and used_by is null;
+  get diagnostics v_n = row_count;
+  if v_n <> 1 then
+    perform set_config('terapia.telefon_sys', '', true);
+    raise exception 'Numeru nie ma na liście albo jest już użyty' using errcode = '22023';
+  end if;
+  update public.members set telefon = p_phone where id = p_member;   -- unikalność: drugi raz ten sam numer → błąd
+  perform set_config('terapia.telefon_sys', '', true);
 end $$;
 
 -- ───────── admin: ustaw / wyłącz / stan (bez skrótu) ─────────
@@ -399,9 +462,9 @@ begin
     from public.kod_grupy k where k.id = 1;
 end $$;
 
-revoke execute on function public.jwt_telefon(), public.dolacz_kodem(text), public.zwolnij_numer(text),
+revoke execute on function public.jwt_telefon(), public.dolacz_kodem(text), public.zwolnij_numer(text), public.przypisz_numer(uuid, text),
   public.kod_grupy_ustaw(text, date), public.kod_grupy_wylacz(), public.kod_grupy_stan() from public, anon;
-grant execute on function public.jwt_telefon(), public.dolacz_kodem(text), public.zwolnij_numer(text),
+grant execute on function public.jwt_telefon(), public.dolacz_kodem(text), public.zwolnij_numer(text), public.przypisz_numer(uuid, text),
   public.kod_grupy_ustaw(text, date), public.kod_grupy_wylacz(), public.kod_grupy_stan() to authenticated;
 
 commit;

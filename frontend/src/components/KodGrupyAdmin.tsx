@@ -63,18 +63,21 @@ export const KodGrupyAdmin: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [brak0017, setBrak0017] = useState(false);
   const [zalegle, setZalegle] = useState<string[]>([]);   // konta usunięte, których pliki czekają na skasowanie
+  const [osoby, setOsoby] = useState<Array<{ id: string; name: string; telefon: string | null }>>([]);   // do „Przypisz”
 
   const load = useCallback(async () => {
     if (!live) return;
-    const [s, n, z] = await Promise.all([
+    const [s, n, z, o] = await Promise.all([
       supabase!.rpc('kod_grupy_stan'),
       supabase!.from('phone_invites').select('phone,label,added_at,used_by,used_at,zablokowany').order('added_at'),
       supabase!.from('do_sprzatniecia').select('user_id'),
+      supabase!.from('members').select('id,name,telefon').order('name'),
     ]);
     if (s.error && /kod_grupy_stan|does not exist|404|schema cache/i.test(s.error.message)) { setBrak0017(true); return; }
     if (!s.error) setStan(((s.data as Stan[]) ?? [])[0] ?? null);
     if (!n.error) setNumery((n.data as Numer[]) ?? []);
     if (!z.error) setZalegle(((z.data as Array<{ user_id: string }>) ?? []).map(r => r.user_id));
+    if (!o.error) setOsoby((o.data as Array<{ id: string; name: string; telefon: string | null }>) ?? []);
   }, []);
   const posprzataj = () => void run(async () => {
     const b = await usunPlikiKont(zalegle);
@@ -136,7 +139,7 @@ export const KodGrupyAdmin: React.FC = () => {
     }, 'Usunięto z listy.');
   };
   const zwolnij = (n: Numer) => {
-    if (!confirm(`Zwolnić numer ${formatPhone(n.phone)}?\n\nStare konto tego numeru zostanie USUNIĘTE (razem z jego prywatnymi notatkami i plikami z czatu) — tego nie da się cofnąć. `
+    if (!confirm(`Zwolnić numer ${formatPhone(n.phone)}?\n\nKonto TELEFONICZNE tego numeru zostanie USUNIĘTE (razem z prywatnymi notatkami i plikami z czatu) — tego nie da się cofnąć. Konto Google / e-mail (przypisane) zostanie tylko odpięte od numeru. `
       + 'Potem osoba założy konto od nowa: numer + kod grupy (albo wpuścisz ją ręcznie). Dla: „zapomniała hasła i nie podała e-maila”.')) return;
     void run(async () => {
       if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, used_by: null, used_at: null, zablokowany: false } : x))); return null; }
@@ -146,6 +149,17 @@ export const KodGrupyAdmin: React.FC = () => {
       const zostalo = await usunPlikiKont((r.data as string[] | null) ?? []);
       return zostalo ? 'Konto usunięte, ale plików nie udało się skasować — są w „Zaległe sprzątanie plików”, stuknij „Posprzątaj”.' : null;
     }, 'Numer zwolniony, stare konto i jego pliki usunięte.');
+  };
+  /** Konto sprzed 0017 (Google / e-mail): numer przypięty do tej osoby, „numer + kod” nie założy jej drugiego konta. */
+  const przypisz = (n: Numer, id: string) => {
+    const o = osoby.find(x => x.id === id);
+    if (!o || !confirm(`Przypisać ${formatPhone(n.phone)} do „${o.name}”? Ta osoba loguje się dalej jak dotąd (Google / e-mail); `
+      + 'na ten numer nikt nie założy drugiego konta.')) return;
+    void run(async () => {
+      if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, used_by: id, used_at: new Date().toISOString() } : x))); setOsoby(l => l.map(x => (x.id === id ? { ...x, telefon: n.phone } : x))); return null; }
+      const r = await supabase!.rpc('przypisz_numer', { p_member: id, p_phone: n.phone });
+      return r.error?.message ?? null;
+    }, `Numer ${formatPhone(n.phone)} przypisany do „${o.name}”.`);
   };
   const odblokuj = (n: Numer) => {
     void run(async () => {
@@ -193,9 +207,16 @@ export const KodGrupyAdmin: React.FC = () => {
             <li key={n.phone} className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="flex-1 min-w-[10rem] text-sm text-fg">{formatPhone(n.phone)}{n.label && <span className="text-fg2"> · {n.label}</span>}
                 <span className={`block text-xs ${n.zablokowany ? 'text-bad' : n.used_by ? 'text-ok' : 'text-mut2'}`}>
-                  {n.zablokowany ? 'zablokowany (osoba zablokowana albo usunięta)' : n.used_by ? `konto założone ${fmtDateTime(n.used_at)}` : 'jeszcze nie weszła/wszedł'}</span>
+                  {n.zablokowany ? 'zablokowany (osoba zablokowana albo usunięta)' : n.used_by ? `${osoby.find(o => o.id === n.used_by)?.name ?? 'konto'} · od ${fmtDateTime(n.used_at)}` : 'jeszcze nie weszła/wszedł'}</span>
               </span>
               {n.zablokowany && <button type="button" className={ghost} onClick={() => odblokuj(n)} disabled={busy}>Odblokuj</button>}
+              {!n.used_by && !n.zablokowany && osoby.some(o => !o.telefon) && (
+                <select className={`${inp} max-w-[11rem] text-sm`} value="" aria-label={`Przypisz ${formatPhone(n.phone)} do osoby z kontem`}
+                  onChange={e => { if (e.target.value) przypisz(n, e.target.value); }} disabled={busy}>
+                  <option value="">Przypisz do osoby…</option>
+                  {osoby.filter(o => !o.telefon).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                </select>
+              )}
               {n.used_by && <button type="button" className={ghost} onClick={() => zwolnij(n)} disabled={busy} title="Usuwa stare konto tego numeru"><Undo2 className="w-4 h-4" />Zwolnij</button>}
               <button type="button" className={ghost} onClick={() => usun(n)} disabled={busy} aria-label={`Usuń ${formatPhone(n.phone)} z listy`}><Trash2 className="w-4 h-4" /></button>
             </li>

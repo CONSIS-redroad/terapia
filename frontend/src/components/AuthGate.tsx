@@ -64,6 +64,7 @@ const linkBtn = 'tap text-base text-fg2 underline cursor-pointer text-left';
  *  Nie trafia do localStorage ani logów; po przeładowaniu strony osoba wpisze go jeszcze raz na ekranie czekania. */
 let kodDoWyslania: string | null = null;
 
+const HINT_STARE_KONTO = 'Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Logowanie dla orłów / e-mail).';
 const PASSWORD_HINT = 'Telefon zaproponuje zapamiętanie hasła — potem logujesz się odciskiem palca.';
 
 // Ekrany wejścia (logowanie, czekanie) na tej samej tapecie co aplikacja — motyw wybrany w Ustawieniach.
@@ -89,7 +90,7 @@ interface EntryApi {
 
 const human = (m: string, phone = false) =>
   /invalid login credentials/i.test(m) ? 'Nie ma takiego konta albo złe hasło.' + (phone ? ' Pierwsze logowanie? Wpisz numer i kod od prowadzącej.' : '')
-    : /already registered|already exists/i.test(m) ? (phone ? 'To konto już jest — zaloguj się swoim hasłem.' : 'To konto już istnieje — zaloguj się hasłem.')
+    : /already registered|already exists/i.test(m) ? (phone ? 'To konto już jest — zaloguj się swoim hasłem. Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Logowanie dla orłów / e-mail).' : 'To konto już istnieje — zaloguj się hasłem.')
       : /at least|password should|weak/i.test(m) ? 'Hasło musi mieć co najmniej 8 znaków.'
         : /rate|limit|seconds/i.test(m) ? 'Za dużo prób w krótkim czasie — spróbuj za kilka minut.'
           : /signup.*disabled|signups not allowed/i.test(m) ? 'Zakładanie kont jest wyłączone — napisz do prowadzącej.'
@@ -407,6 +408,7 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const [acceptedAt, setAcceptedAt] = useState<string | undefined>();
   const [err, setErr] = useState('');
   const [codeMsg, setCodeMsg] = useState<string | undefined>();
+  const [numerZajety, setNumerZajety] = useState(false);
   const [api] = useState(supabaseEntryApi);
 
   useEffect(() => {
@@ -462,6 +464,8 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       const row: { id: string; name: string; kontakt_email?: string } = { id: uid, name };
       if (contactEmail?.trim()) row.kontakt_email = contactEmail.trim().toLowerCase();
       const up = await sb.from('members').insert(row);
+      // numer przypięty przez admina do istniejącej osoby (konto sprzed 0017: Google / e-mail) — nie zakładamy drugiego członkostwa
+      if (up.error && /members_telefon_unique/.test(up.error.message)) { setNumerZajety(true); return; }
       if (up.error) throw new Error(up.error.message);
     } else if (name !== member.name) {
       // zmiana imienia = prośba do admina (baza zapisuje ją w pending_name; grupa widzi stare imię do zatwierdzenia)
@@ -492,6 +496,15 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
   if (session === undefined) return <Screen><p className="text-base text-mut">Wczytywanie…</p></Screen>;
   if (!session) return <LoginScreen api={api} />;
+  if (numerZajety) return (
+    <Screen>
+      <div className={card}>
+        <h1 className="text-2xl font-extrabold">To konto już jest</h1>
+        <p className="mt-2 text-base text-fg2">Ten numer jest już przypisany do Twojego konta w grupie. {HINT_STARE_KONTO}</p>
+        <button className={`${btnGhost} mt-5`} onClick={() => { setNumerZajety(false); void signOut(); }}><LogOut className="w-5 h-5" />Wyloguj i wróć do logowania</button>
+      </div>
+    </Screen>
+  );
   if (err) return <Screen><div className={card}><p className="text-base text-warn">Błąd połączenia z grupą: {err}</p><button className={`${btnGhost} mt-4`} onClick={() => { setErr(''); void loadMe(); }}>Spróbuj ponownie</button></div></Screen>;
   if (member === undefined) return <Screen><p className="text-base text-mut">Wczytywanie…</p></Screen>;
 

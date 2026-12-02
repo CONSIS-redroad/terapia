@@ -114,6 +114,30 @@ raportach ani logach (testy używają zmyślonego 12345 i numerów 48 10x… —
    (DELETE z `auth.users` z funkcji — sprawdzić, że właściciel funkcji ma do tego prawo na żywym; pliki konta kasuje potem panel
    przez Storage API), potem na żywo.
 4. Kod + numery: panel Admin → „Wejście numerem telefonu i kodem” (zalecane — kod idzie do bazy raz, jako skrót) albo SQL niżej.
+   **Numery grupy** z `prywatne/whatsapp/lista_numerow_2026-12-02.json` (plik prywatny — tylko lokalnie, nigdy do repo/raportu):
+   wpisać w panelu („Numery telefonów na liście”) albo SQL-em `insert into public.phone_invites (phone, label) values
+   ('48XXXXXXXXX', '<imię robocze>'), … on conflict (phone) do nothing;` (48 + 9 cyfr).
+   **Trzy osoby z kontami sprzed zmiany** (dopasowanie numer ↔ osoba po imieniu robi człowiek / okno z prowadzącym):
+   - 2 uczestniczki (e-mail + hasło, Google) — panel: przy ich numerze „Przypisz do osoby…” → wybrać imię. Zostają przy swoim
+     sposobie logowania; „numer + kod” na ich numer pokaże „To konto już jest — użyj tego samego sposobu”. SQL zapasowy
+     (edytor SQL, jako postgres):
+     ```sql
+     begin;
+     select set_config('terapia.telefon_sys', 'on', true);
+     update public.phone_invites set used_by = '<UUID_OSOBY>', used_at = now() where phone = '48XXXXXXXXX' and used_by is null;
+     update public.members set telefon = '48XXXXXXXXX' where id = '<UUID_OSOBY>' and telefon is null;
+     commit;
+     ```
+     (`<UUID_OSOBY>`: `select m.id, m.name from public.members m order by m.name`.)
+   - współprowadząca (admin 2. stopnia; stare konto e-mail nigdy nieużyte) — wchodzi jak wszyscy: numer + kod → własne hasło →
+     imię → zasady. Uprawnienie admina przenieść na adres syntetyczny jej numeru (działa dopiero, gdy numer zużyje jej konto
+     przez kod — D044 p. 11):
+     ```sql
+     update public.admins set email = 'tel48XXXXXXXXX@terapia.invalid' where email = '<stary e-mail>' and not can_wipe;
+     ```
+     Stare nieużywane konto e-mail usunąć w panelu Supabase (Authentication → Users → ten adres → Delete) — nie ma wpisu w grupie
+     ani danych (sprawdzić: `select count(*) from public.members where id = '<UUID_STAREGO_KONTA>'` = 0). Jej rola zostaje
+     „participant” (różni się tylko podpisem „prowadząca” w panelu); uprawnienia daje wpis w `admins`.
 5. Merge (squash) → Pages → `…/terapia/grupa/version.json` = 0.17.0. Test na żywo numerem testowym prowadzącego (doda go w panelu),
    potem „Zwolnij” albo usunięcie z listy.
 

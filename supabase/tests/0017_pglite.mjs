@@ -298,6 +298,39 @@ async function suite(sql17, quiet = false) {
   await x('admin wpuszcza ręcznie jak dotąd', `update public.members set status = 'approved' where id = '${E}' returning decided_by`, 'ok',
     { ...ADMIN2, check: r => r[0].decided_by === 'adm2@x.pl' });
 
+  // ── przypisanie numeru istniejącej osobie (konta sprzed 0017: e-mail / Google; prowadzący 20:05) ──
+  await db.exec(`insert into public.phone_invites(phone) values ('${tel(11)}'), ('${tel(12)}')`);
+  await x('przypisz: uczestnik nie może', `select public.przypisz_numer('${A}', '${tel(11)}')`, '42501', ALA);
+  await x('przypisz: numeru spoza listy nie', `select public.przypisz_numer('${A}', '${tel(13)}')`, 'nie ma na liście', ADMIN2);
+  await x('przypisz: admin 2. stopnia przypina numer Ali (konto e-mail)', `select public.przypisz_numer('${A}', '${tel(11)}');
+      select (select telefon from public.members where id = '${A}') t, (select used_by from public.phone_invites where phone = '${tel(11)}') u`, 'ok',
+    { ...ADMIN2, check: r => r[0].t === tel(11) && r[0].u === A });
+  await x('przypisz: drugi numer tej samej osobie → odmowa', `select public.przypisz_numer('${A}', '${tel(12)}')`, 'ma już przypisany', ADMIN2);
+  await x('przypisz: zużyty numer innej osobie → odmowa', `select public.przypisz_numer('${E}', '${tel(11)}')`, 'już użyty', ADMIN2);
+  await x('Ala nie przepnie sobie numeru sama', `update public.members set telefon = null where id = '${A}' returning telefon`, 'ok', { ...ALA, check: r => r[0].telefon === tel(11) });
+  await db.exec(`insert into auth.users values ('${U(111)}', '${mail(11)}')`);   // ktoś robi „numer + kod” na numer Ali
+  await x('numer przypisany istniejącej osobie: nowe konto telefoniczne nie dostanie członkostwa', `insert into public.members(id, name) values ('${U(111)}', 'Ala tel')`, '23505', as(U(111), mail(11)));
+  await x('numer przypisany: dolacz_kodem z nowego konta → brak_profilu (nic nie tworzy)', DOL(KOD), 'ok', { ...as(U(111), mail(11)), check: r => J(r).wynik === 'brak_profilu' });
+  await x('zwolnij numer Ali: konto e-mail NIE usunięte, tylko odpięte; puste konto telefoniczne usunięte', `select public.zwolnij_numer('${tel(11)}') n`, 'ok',
+    { ...OWNER, check: r => r[0].n.length === 1 && r[0].n[0] === U(111) });
+  await x('po zwolnieniu: Ala jest w grupie, bez numeru; numer wolny', `select (select count(*)::int from auth.users where id = '${A}') u, (select status from public.members where id = '${A}') s,
+      (select telefon from public.members where id = '${A}') t, (select used_by from public.phone_invites where phone = '${tel(11)}') ub`, 'ok',
+    { check: r => r[0].u === 1 && r[0].s === 'approved' && r[0].t === null && r[0].ub === null });
+  await x('· sprzątanie po teście przypisania', `delete from public.do_sprzatniecia`, 'ok');
+
+  // ── admin 2. stopnia z kontem TELEFONICZNYM (prowadzący 20:07) ──
+  await db.exec(`insert into public.admins values ('${mail(20)}', false); insert into public.phone_invites(phone) values ('${tel(20)}');
+    insert into auth.users values ('${U(120)}', '${mail(20)}')`);
+  await x('konto na adres numeru admina BEZ kodu nie jest adminem (rejestracja otwarta)', `select public.is_admin() a, public.is_owner() o`, 'ok',
+    { ...as(U(120), mail(20)), check: r => r[0].a === false && r[0].o === false });
+  await x('konto na adres numeru admina BEZ kodu: wpis → pending, uczestnik', `insert into public.members(id, name) values ('${U(120)}', 'Współprowadząca') returning status, role`, 'ok',
+    { ...as(U(120), mail(20)), check: r => r[0].status === 'pending' && r[0].role === 'participant' });
+  await x('…i nie widzi listy numerów', `select * from public.phone_invites`, 'ok', { ...as(U(120), mail(20)), check: r => r.length === 0 });
+  await x('współprowadząca: numer z listy + dobry kod → ok', DOL(KOD), 'ok', { ...as(U(120), mail(20)), check: r => J(r).wynik === 'ok' });
+  await x('współprowadząca po wejściu kodem jest adminem 2. stopnia (nie właścicielem)', `select public.is_admin() a, public.is_owner() o`, 'ok',
+    { ...as(U(120), mail(20)), check: r => r[0].a === true && r[0].o === false });
+  await x('admin e-mail działa jak dotąd', `select public.is_admin() a`, 'ok', { ...ADMIN2, check: r => r[0].a === true });
+
   // ── zwolnienie numeru ──
   await x('admin 2. stopnia nie zwalnia numeru', `select public.zwolnij_numer('${tel(1)}')`, '42501', ADMIN2);
   await x('uczestnik nie zwalnia numeru', `select public.zwolnij_numer('${tel(1)}')`, '42501', ALA);
@@ -381,6 +414,13 @@ const MUT = [
   ['bez limitu na numer', s => s.replace('if v_bledy_numer >= 5 then', 'if false then'), 'T2 po 5 błędach + DOBRY kod → zablokowane'],
   ['ADW-5: zwolnij dopasowuje po samym adresie', s => s.replace(/      or \(lower\(u\.email\) = 'tel' \|\| p_phone \|\| '@terapia\.invalid'\n          and not exists \(select 1 from public\.members m where m\.id = u\.id\)\);/,
     "      or lower(u.email) = 'tel' || p_phone || '@terapia.invalid';"), '[bez wyzwalacza] ADW-5: „Zwolnij” tego numeru nie usuwa Ali'],
+  ['admin po samym adresie syntetycznym', s => s.replace("  select exists (select 1 from public.admins a where a.email = public.jwt_email() and public.jwt_email() <> '')\n     and public.jwt_email_zaufany()",
+    "  select exists (select 1 from public.admins a where a.email = public.jwt_email() and public.jwt_email() <> '')"),
+    'konto na adres numeru admina BEZ kodu nie jest adminem (rejestracja otwarta)'],
+  ['zwolnij usuwa też konta e-mail/Google', s => s.replace("  update public.members set telefon = null where id = any (v_odepnij);\n", "  delete from auth.users u where u.id = any (v_odepnij);\n"),
+    'po zwolnieniu: Ala jest w grupie, bez numeru; numer wolny'],
+  ['przypisz bez sprawdzenia admina', s => s.replace("  if not public.is_admin() then\n    raise exception 'Numer przypisuje tylko admin'", "  if false then\n    raise exception 'Numer przypisuje tylko admin'"),
+    'przypisz: uczestnik nie może'],
   ['ADW-3: zwolnij bez kolejki sprzątania', s => s.replace(/  insert into public\.do_sprzatniecia \(user_id, phone\) select unnest\(v_ids\), p_phone on conflict do nothing;\n/, ''),
     'ADW-3: id usuniętego konta w kolejce sprzątania plików (ta sama transakcja)'],
   ['used_by bez unique', s => s.replace('used_by uuid unique references', 'used_by uuid references'),

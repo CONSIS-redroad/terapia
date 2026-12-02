@@ -137,6 +137,8 @@ def main() -> int:
             pg.locator('#first-pass').fill('haslo-drugie'); pg.locator('#first-pass2').fill('haslo-drugie')
             pg.get_by_role('button', name='Załóż konto').click()
             ok(pg.get_by_role('alert').filter(has_text='To konto już jest — zaloguj się swoim hasłem').is_visible(), f'{tag}: drugi raz ten numer → „To konto już jest”')
+            ok(pg.get_by_role('alert').filter(has_text='użyj tego samego sposobu (Logowanie dla orłów / e-mail)').is_visible(),
+               f'{tag}: „To konto już jest” z podpowiedzią dla kont Google / e-mail')
             shot(pg, f'5_konto_juz_jest_{tag}')
             pg.get_by_role('button', name='Zaloguj się tym numerem').click()
             pg.locator('#login-pass').fill('zle-haslo-1'); pg.get_by_role('button', name='Zaloguj', exact=True).click()
