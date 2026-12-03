@@ -1,10 +1,43 @@
 // PATH: src/components/MediaLibrary.tsx | REQ-ID: TERAPIA-MEDIA-01
 // Biblioteka mediów: szukanie, kategorie, data dodania, powiązanie z zajęciami (albo luźne).
 import React, { useMemo, useState } from 'react';
-import { CalendarDays, ExternalLink, Link2, Search, SlidersHorizontal, X } from 'lucide-react';
+import { CalendarDays, ChevronDown, ExternalLink, Link2, MessageCircle, Search, SlidersHorizontal, X } from 'lucide-react';
 import { MEDIA_CATEGORIES } from '../config/ui.config';
-import type { Material, MediaCategory, Meeting } from '../types/group';
+import type { Material, MediaCategory, Meeting, WaKontekst } from '../types/group';
 import { fmtShort } from '../services/format';
+
+/** „28.11.2026, 19:42” z czasu eksportu WhatsAppa (czas polski, bez strefy — nie przeliczamy). */
+function waCzas(at: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(at);
+  return m ? `${+m[3]}.${m[2]}.${m[1]}, ${m[4]}:${m[5]}` : at;
+}
+
+/** Skąd materiał (prowadzący 03.12): kto wrzucił w grupie, kiedy, co napisał + rozwijane komentarze (migracja 0021). */
+const WaBlok: React.FC<{ wa: WaKontekst; pad: string }> = ({ wa, pad }) => {
+  const [open, setOpen] = useState(false);
+  const n = wa.komentarze.length;
+  return (
+    <div className={`px-3 pb-1.5 ${pad}`}>
+      <p className="text-xs text-fg2"><MessageCircle className="inline w-3 h-3 mr-1 text-acc" aria-hidden="true" />
+        <span className="font-semibold">{wa.autor}</span> w grupie · {waCzas(wa.at)}</p>
+      {wa.tekst && <p className="mt-0.5 text-sm text-fg whitespace-pre-line border-l-2 border-sky-400/40 pl-2">{wa.tekst}</p>}
+      {n > 0 && (
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
+          className="mt-1 inline-flex items-center gap-1 min-h-[32px] text-xs text-acc hover:underline cursor-pointer">
+          <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} />{open ? 'Zwiń komentarze' : `Komentarze w grupie (${n})`}
+        </button>
+      )}
+      {open && (
+        <ul className="mt-1 space-y-1.5">
+          {wa.komentarze.map((k, i) => (
+            <li key={i} className="text-sm"><span className="text-xs text-mut2">{k.autor} · {waCzas(k.at).split(', ')[1]}</span>
+              <span className="block whitespace-pre-line text-fg">{k.tekst}</span></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
 
 /** Zgodność wsteczna — definicja kategorii żyje w src/config/ui.config.ts (MEDIA_CATEGORIES). */
 export const CATEGORIES = MEDIA_CATEGORIES;
@@ -131,6 +164,7 @@ export const MediaLibrary: React.FC<{ items: Material[]; meetings: Meeting[]; on
                     </span>
                     {external ? <ExternalLink className="w-3.5 h-3.5 text-mut2 shrink-0 mt-1" /> : <Link2 className="w-3.5 h-3.5 text-mut2 shrink-0 mt-1" />}
                   </a>
+                  {m.wa && <WaBlok wa={m.wa} pad={m.thumb || m.kind === 'image' ? 'pl-[6.5rem]' : 'pl-[3.75rem]'} />}
                   <div className={`px-3 pb-2.5 ${m.thumb || m.kind === 'image' ? 'pl-[6.5rem]' : 'pl-[3.75rem]'}`}>
                     {no >= 0
                       ? <button onClick={() => onOpenMeeting(meetings[no].id)} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-sky-500/10 text-acc border border-sky-400/25 hover:bg-sky-500/20 cursor-pointer" title="Pokaż w kalendarzu">

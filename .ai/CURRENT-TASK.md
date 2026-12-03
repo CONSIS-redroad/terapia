@@ -12,13 +12,14 @@ Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main
 - `szyfrowanie-bez-pin` (0.16.0, D042–D043): szyfrowanie notatek bez PIN-u — czeka na decyzję prowadzącego.
 - `import-whatsapp` (D045): import zdjęć z WhatsAppa do zajęć wg daty (skrypt już użyty na żywo; gałąź = kod i opis).
 - `ocr9-przez-tomka`: OCR PDF-ów z Mediów przez OCR9 na komputerze Tomka.
+- Importer WhatsApp (`import-whatsapp`) ma przy nowych linkach/plikach sam robić to, co 03.12 zrobiło okno AI: czytelny tytuł + miniatura (D050) i kontekst z grupy `materials.wa` (D051).
 - Generator `body.audio_sync` (dokładne starty akapitów z Whisper u Tomka, D046 wariant 2) — czytnik już go czyta.
 
 ## Co działa na żywo
 
 - **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.2**
   (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
-- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0020` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
+- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0021` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
 - **Ekran logowania (D048, od 0.17.1):** 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → „Rejestracja
   e-mailem” (czeka na wpuszczenie) albo „Dla orłów” (numer z listy `phone_invites` + PIN podany na grupie, D044 — PIN ważny
   do wt. 08.12, ustawia prowadzący w panelu Admin; wartość NIGDY w repo/czacie). Imię zajęte → ekran zmiany imienia (0018).

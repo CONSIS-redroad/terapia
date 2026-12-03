@@ -7,6 +7,17 @@ import type { GroupDataSource } from './groupData';
 import type { Announcement, Attachment, Group, Homework, Material, Meeting, MeetingNote, Member, MembershipStatus, Message, ProgramTopic } from '../types/group';
 import { FILES_BUCKET, supabase } from './supabaseClient';
 
+/** `materials.wa` (0021) → bezpieczny kształt; śmieci pomijane. */
+function waKontekst(v: unknown): Material['wa'] {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const w = (x: unknown) => (x && typeof x === 'object' ? { autor: String((x as Record<string, unknown>).autor ?? ''), at: String((x as Record<string, unknown>).at ?? ''), tekst: String((x as Record<string, unknown>).tekst ?? '') } : null);
+  const glowny = w(o);
+  if (!glowny || !glowny.autor || !glowny.at) return undefined;
+  const kom = Array.isArray(o.komentarze) ? o.komentarze.map(w).filter((x): x is NonNullable<ReturnType<typeof w>> => !!x && !!x.tekst) : [];
+  return { ...glowny, komentarze: kom };
+}
+
 const sb = () => {
   if (!supabase) throw new Error('Brak konfiguracji Supabase');
   return supabase;
@@ -228,6 +239,7 @@ export class SupabaseSource implements GroupDataSource {
       author: r.author || undefined, url: r.path ? urls[r.path] : r.url!, addedAt: r.added_at!,
       meetingId: r.meeting_id ?? undefined, note: r.note || undefined,
       thumb: r.thumb && r.thumb.startsWith('data:image/jpeg;base64,') ? r.thumb : undefined,
+      wa: waKontekst((r as Record<string, unknown>).wa),
     }));
   }
 
