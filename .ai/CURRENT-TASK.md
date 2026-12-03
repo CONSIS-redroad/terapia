@@ -18,7 +18,7 @@ Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main
 
 - **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.2**
   (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
-- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`, `0018` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
+- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0019` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
 - **Ekran logowania (D048, od 0.17.1):** 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → „Rejestracja
   e-mailem” (czeka na wpuszczenie) albo „Dla orłów” (numer z listy `phone_invites` + PIN podany na grupie, D044 — PIN ważny
   do wt. 08.12, ustawia prowadzący w panelu Admin; wartość NIGDY w repo/czacie). Imię zajęte → ekran zmiany imienia (0018).
@@ -97,7 +97,8 @@ albo zapytaniem SQL do bazy. Skrót: jedna seria zajęć, czat wyczyszczony 13.1
 **Stan po wdrożeniu (03.12):** migracje 0017 i 0018 na żywo; 14 numerów na liście; 2 uczestniczki z kontami sprzed zmiany
 przypięte do swoich numerów; numer testowy prowadzącego po teście wyczyszczony (konto usunięte jak „Zwolnij”, kopia wiersza
 w `prywatne/_kosz_lokalny/`). **Zostaje:** prowadzący ustawia PIN w panelu; współprowadząca — po jej wejściu numerem
-przenieść `admins.email` na `tel48…@terapia.invalid` i usunąć stare konto e-mail (kroki niżej, p. 4); limit logowań Auth
+(jako zwykła osoba) prowadzący POTWIERDZA, że to ona, i dopiero wtedy przenieść `admins.email` na `tel48…@terapia.invalid`
+i usunąć stare konto e-mail (kroki niżej, p. 4; od 0019 numer z adresem w `admins` nie wchodzi PIN-em — D049); limit logowań Auth
 na IP przed wtorkiem — sprawdzić w panelu Supabase (nie sprawdzone). Lista kroków niżej = historia wdrożenia.
 
 Opis: D044. Kod ma działać do **wtorku 08.12.2026 włącznie**. Wartość kodu ustawia prowadzący — NIGDY w repo, commitach, testach,

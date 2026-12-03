@@ -7,12 +7,16 @@ import { CrisisBox } from './RulesPanel';
 
 type Step = 'welcome' | 'name' | 'rules';
 
+export const IMIE_RE = /^[A-Za-zĄĆĘŁŃÓŚŹŻąćęłńóśźżÀ-ÖØ-öø-ÿ .'-]{1,40}$/;
+
 /** Zwraca komunikat błędu albo null, gdy imię jest poprawne. */
 export function validateFirstName(raw: string): string | null {
   const v = raw.trim();
   if (v.length < 2) return 'Imię musi mieć co najmniej 2 znaki.';
   if (v.length > 30) return 'Imię może mieć najwyżej 30 znaków.';
   if (v.toLocaleLowerCase('pl-PL') === 'gość') return 'Wpisz swoje imię zamiast „Gość”.';
+  // to samo, co sprawdza baza (0019, adwersarz 03.12 F5): bez znaków niewidocznych i liter innych alfabetów
+  if (!IMIE_RE.test(v)) return 'Imię: tylko litery, spacja, kropka, apostrof lub myślnik.';
   return null;
 }
 
