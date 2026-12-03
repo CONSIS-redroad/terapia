@@ -130,6 +130,7 @@ Możesz też poprosić AI (np. Claude) z otwartym plikiem: „przenieś zajęcia
 | Miejsce na pliki | Admin → pasek „Pliki całej grupy” i limity osób (40 MB na osobę) |
 | Zmiana hasła (konto z hasłem) | Avatar → Ustawienia → **Profil** → Zmień hasło |
 | Lektura do czytania z lektorem | Archiwum → pozycja → **Czytaj** (wgrywa okno AI z paczki w `prywatne/`) |
+| Lektor w czytniku (telefon) | **Lektor** → **Nagranie** / **Głos telefonu**; dwa stuknięcia w akapit = czytaj od tego miejsca, jedno stuknięcie = pauza / wznów |
 | Praca domowa z PDF / lekturą | Prace → przy pracy **Czytaj z lektorem** / **Oryginał (PDF)** (przypina okno AI) |
 
 **Dwa stopnie admina.** Właściciel grupy może wszystko, łącznie z „Usuń całą grupę”. Admin 2. stopnia prowadzi

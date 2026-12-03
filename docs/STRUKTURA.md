@@ -136,7 +136,7 @@ Szczegóły — nagłówek każdego pliku i `.ai/DECISIONS.md`.
 | Plik | Co robi |
 |---|---|
 | `components/ArchivePanel.tsx` | Zakładka „Powrót do przeszłości” (ETAP I, Bartek 08.10): archiwum starej TERAPII — lektury, materiały z zajęć, |
-| `components/AudioPlayer.tsx` | Odtwarzacz nagrania lektora (ETAP I): graj/pauza, przewijanie, ±15 s, tempo 0,75–1,5, |
+| `components/AudioPlayer.tsx` | Odtwarzacz nagrania lektora (ETAP I): graj/pauza, przewijanie, ±15 s, tempo 0,75–1,5; tryb `compact` w czytniku (jeden rząd + pasek, tempo jednym przyciskiem, D047); `AudioControl` = seek / play / pause / playing |
 | `components/AuthGate.tsx` | FAZA 2: wejście do grupy. Kolejność: logowanie (link na e-mail / Google) → imię + zgoda na zasady (wersjonowana) |
 | `components/ChangePassword.tsx` | Zmiana hasła w Ustawieniach → Profil (Bartek 08.11: konto zakłada admin z hasłem tymczasowym, osoba zmienia je sama) |
 | `components/HomeworkEditor.tsx` | Admin: dodawanie i edycja prac domowych (Bartek 09.10: „brakuje edycji, dodawania zadań”) |
@@ -144,11 +144,12 @@ Szczegóły — nagłówek każdego pliku i `.ai/DECISIONS.md`.
 | `components/MyNoteSection.tsx` | „Moje notatki” do zajęć (Bartek 12.10): „oficjalne nazwy tematów to jedno, ale każdy może swoje notować — |
 | `components/NotificationSettings.tsx` | Ustawienia powiadomień (Ustawienia → powiadomienia) |
 | `components/ProgramSection.tsx` | „Program cyklu” (Bartek 12.10): oficjalna lista tematów do wglądu — rozwijana pod kalendarzem |
-| `components/ReaderView.tsx` | Czytnik materiałów z archiwum (0.11, Bartek 07.11.2026): pełny ekran, papier w kolorze piasku, dwa układy — |
+| `components/ReaderView.tsx` | Czytnik materiałów z archiwum (0.11, Bartek 07.11.2026): pełny ekran, papier w kolorze piasku, dwa układy (Gazeta / Czytanie), Źródło (D041), lektor: nagranie albo głos telefonu + gesty stuknięć (D046, D047) |
 | `components/ReadingView.tsx` | Ekran czytania wpisu archiwum (ETAP I): okładka, nagranie lektora, tekst (sekcje, wypunktowania, cytaty), |
 | `components/ScheduleEditor.tsx` | Admin → Harmonogram (Bartek 08.10): seria dat (np. 24 wtorki 16:30–19:15), wykluczenie dnia (odwołaj — treści zostają), |
 | `hooks/useLayout.ts` | UKŁAD: telefon / komputer (Bartek 11.10: „telefon nie może pozwalać na tryb komputerowy — w ustawieniach naszej apki |
 | `hooks/useUiSync.ts` | WYGLĄD PRZY PROFILU (Bartek 11.10): tryb jasny/ciemny i WYBRANE pola tapety leżą w bazie (members.ui), więc są te same |
+| `services/audioSync.ts` | Śledzenie nagrania lektora (D046): start każdego akapitu z proporcji znaków + pauz albo z `body.audio_sync`; czyste funkcje z testami |
 | `services/archive.ts` | Archiwum „Powrót do przeszłości” (ETAP I): treści starej TERAPII — lektury do czytania, PDF-y z zajęć, nagranie lektora |
 | `services/notifications.ts` | Powiadomienia — faza 0 (demo bez serwera): ustawienia w localStorage + lokalne powiadomienia |
 | `services/readingSync.ts` | Miejsce czytania przy koncie (migracja 0015, Bartek 08.11): ten sam procent na telefonie i komputerze |

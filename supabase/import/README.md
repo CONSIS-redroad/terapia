@@ -60,5 +60,8 @@ Czytnik w Archiwum (`frontend/src/components/ReaderView.tsx`) czyta `body` w tym
 (wynik tylko w `prywatne/`), potem `python tools/import/wgraj_archiwum.py --paczka prywatne/import-<slug>` (wgrywa też obrazy z bloków `img`).
 
 **Na urządzeniu (localStorage, try/catch):** `rr_czytnik_v1` — miejsce czytania `{ <id wpisu>: {p: 0…1, at} }` (max 100, zapis tylko po przewinięciu);
-`rr_czytnik_uklad_v1` — `gazeta` | `czytanie`; `rr_czytnik_rozmiar_v1` — `0…4`; `rr_czytnik_lektor_v1` — `{voice, rate ∈ 0.8/1/1.2/1.4}`.
-Lektor = Web Speech API przeglądarki (głosy systemu; głosy oznaczone „online” przetwarza ich dostawca).
+`rr_czytnik_uklad_v1` — `gazeta` | `czytanie`; `rr_czytnik_rozmiar_v1` — `0…4`; `rr_czytnik_lektor_v1` — `{voice, rate ∈ 0.8/1/1.2/1.4}`;
+`rr_czytnik_zrodlo_v1` — `nagranie` | `glos` (który lektor przy lekturze z nagraniem, D047).
+Lektor = nagranie MP3 lektury (`audio_path`, D046) albo Web Speech API przeglądarki (głosy systemu; głosy oznaczone „online” przetwarza ich dostawca).
+Opcjonalne `body.audio_sync = [{ "i": <indeks bloku w kolejności lektora od okładki>, "t": <sekunda> }]` — dokładne starty akapitów w nagraniu;
+bez niego czytnik liczy starty z proporcji znaków (`services/audioSync.ts`). Ponowny `wgraj_archiwum.py` nadpisuje `body` → `audio_sync` generować po nim.

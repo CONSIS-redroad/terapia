@@ -1,17 +1,25 @@
-# Current Task — stan na 19.11.2026
+# Current Task — stan na 03.12.2026
 
-> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D040) i koniec `.ai/CHANGELOG.md`.
+> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D047; D042–D045 leżą na gałęziach niewydanych) i koniec `.ai/CHANGELOG.md`.
 > Treści grupy (imiona, notatki, zdjęcia tablicy, skany, PDF z zajęć) NIGDY w repo — leżą w Supabase grupy;
 > pliki robocze od prowadzącego trzymaj w `prywatne/` (w `.gitignore`).
 
 ## W toku (gałęzie niewydane)
 
-- `lektor-nagranie` (0.15.1, D046): przycisk Lektor gra MP3 lektury, czytnik podświetla czytany akapit wg czasu nagrania
-  (proporcja znaków + pauzy), stuknięcie w akapit = nagranie od niego; `body.audio_sync` czeka na generator (Whisper u Tomka).
+Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main (konflikty: wersja w `package.json`,
+`.ai/DECISIONS.md`, `.ai/CHANGELOG.md`).
+
+- `wejscie-telefon-kod` (0.17.0, D044): wejście telefonem + 5-cyfrowy kod grupy (kod ważny do wt. 08.12), potem imię
+  + hasło, e-mail dobrowolny. Czeka na „wrzucaj” prowadzącego; po scaleniu migracja 0017 i ustawienie kodu
+  (wartość kodu NIGDY w repo ani na czacie).
+- `szyfrowanie-bez-pin` (0.16.0, D042–D043): szyfrowanie notatek bez PIN-u — czeka na decyzję prowadzącego.
+- `import-whatsapp` (D045): import zdjęć z WhatsAppa do zajęć wg daty (skrypt już użyty na żywo; gałąź = kod i opis).
+- `ocr9-przez-tomka`: OCR PDF-ów z Mediów przez OCR9 na komputerze Tomka.
+- Generator `body.audio_sync` (dokładne starty akapitów z Whisper u Tomka, D046 wariant 2) — czytnik już go czyta.
 
 ## Co działa na żywo
 
-- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.15.0**
+- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.15.4**
   (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
 - **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`.
 - **Logowanie (D025, D033):** Google albo e-mail + hasło bez potwierdzania maila. Admin = e-mail z tabeli `admins`
@@ -20,6 +28,10 @@
 - **Admini (D037):** właściciel (`admins.can_wipe = true`) + admin 2. stopnia (`can_wipe = false`, prowadzi grupę,
   nie kasuje osób/zajęć/archiwum, nie rusza konta właściciela ani nazwy/opisu/harmonogramu grupy).
 - **Praca domowa (D038):** może wskazywać materiał (PDF) i pozycję archiwum (czytnik z lektorem).
+- **Czytnik z lektorem (D036, D041, D046, D047):** dwa układy (Gazeta / Czytanie), miejsce czytania na koncie,
+  „Źródło” = skan oryginału na właściwej stronie. Lektor: nagranie MP3 (podświetla czytany akapit wg czasu
+  nagrania) albo głos telefonu (Web Speech) — przełącznik w panelu, gdy lektura ma nagranie. Dwa stuknięcia
+  w akapit = lektor od tego miejsca (zawsze), jedno stuknięcie = pauza / wznów (gdy lektor w użyciu).
 - **Ekrany:** Kalendarz (na telefonie najpierw siatka miesiąca, POD nią karta wybranych zajęć — bez samoczynnego
   przewijania; karta: praca domowa z edycją/usuwaniem i „Dodaj pracę zadaną na tych zajęciach”, streszczenie,
   Moje notatki, „Materiały do tych zajęć” = miniatury zdjęć z sali NA WIERZCHU + pliki), Program cyklu, Prace,
