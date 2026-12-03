@@ -227,6 +227,7 @@ export class SupabaseSource implements GroupDataSource {
       id: r.id!, title: r.title!, kind: r.kind as Material['kind'], category: r.category as Material['category'],
       author: r.author || undefined, url: r.path ? urls[r.path] : r.url!, addedAt: r.added_at!,
       meetingId: r.meeting_id ?? undefined, note: r.note || undefined,
+      thumb: r.thumb && r.thumb.startsWith('data:image/jpeg;base64,') ? r.thumb : undefined,
     }));
   }
 

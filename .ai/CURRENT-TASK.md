@@ -18,7 +18,7 @@ Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main
 
 - **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.2**
   (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
-- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0019` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
+- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0020` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
 - **Ekran logowania (D048, od 0.17.1):** 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → „Rejestracja
   e-mailem” (czeka na wpuszczenie) albo „Dla orłów” (numer z listy `phone_invites` + PIN podany na grupie, D044 — PIN ważny
   do wt. 08.12, ustawia prowadzący w panelu Admin; wartość NIGDY w repo/czacie). Imię zajęte → ekran zmiany imienia (0018).

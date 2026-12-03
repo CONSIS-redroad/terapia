@@ -118,7 +118,11 @@ export const MediaLibrary: React.FC<{ items: Material[]; meetings: Meeting[]; on
                   <a href={m.url} target={external ? '_blank' : undefined} rel="noopener noreferrer"
                     onClick={e => { if (m.url.startsWith('#demo')) { e.preventDefault(); alert('Demo — w wersji docelowej tu otworzy się plik.'); } }}
                     className="flex items-start gap-3 px-3 pt-2.5 pb-1.5">
-                    <span className="w-9 h-9 rounded-lg bg-surf2 flex items-center justify-center shrink-0 text-acc"><c.icon className="w-4 h-4" /></span>
+                    {/* podgląd (prowadzący 03.12): miniatura z bazy albo samo zdjęcie; inaczej ikona kategorii */}
+                    {m.thumb || (m.kind === 'image' && !m.url.startsWith('#'))
+                      ? <img src={m.thumb ?? m.url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                          className="w-20 h-20 rounded-lg object-cover bg-surf2 shrink-0" />
+                      : <span className="w-9 h-9 rounded-lg bg-surf2 flex items-center justify-center shrink-0 text-acc"><c.icon className="w-4 h-4" /></span>}
                     <span className="flex-1 min-w-0">
                       <span className="block text-base md:text-sm font-semibold text-fg leading-snug">{m.title}</span>
                       {m.author && <span className="block text-xs text-fg2">{m.author}</span>}
@@ -127,10 +131,10 @@ export const MediaLibrary: React.FC<{ items: Material[]; meetings: Meeting[]; on
                     </span>
                     {external ? <ExternalLink className="w-3.5 h-3.5 text-mut2 shrink-0 mt-1" /> : <Link2 className="w-3.5 h-3.5 text-mut2 shrink-0 mt-1" />}
                   </a>
-                  <div className="px-3 pb-2.5 pl-[3.75rem]">
+                  <div className={`px-3 pb-2.5 ${m.thumb || m.kind === 'image' ? 'pl-[6.5rem]' : 'pl-[3.75rem]'}`}>
                     {no >= 0
                       ? <button onClick={() => onOpenMeeting(meetings[no].id)} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-sky-500/10 text-acc border border-sky-400/25 hover:bg-sky-500/20 cursor-pointer" title="Pokaż w kalendarzu">
-                          <CalendarDays className="w-3 h-3" />Zajęcia {no + 1}: {meetings[no].topic}
+                          <CalendarDays className="w-3 h-3" />Zajęcia {no + 1} · {fmtShort(meetings[no].date)}{meetings[no].topic ? ` · ${meetings[no].topic}` : ''}
                         </button>
                       : <span className="inline-flex text-xs px-2 py-0.5 rounded-full bg-surf2 text-mut border border-line">luźne — bez zajęć</span>}
                   </div>
