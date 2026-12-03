@@ -54,6 +54,11 @@
 .rd-pop { max-width: 980px; margin: 8px auto 0; background: var(--t-panel); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
   border: 1px solid var(--t-line); border-radius: 18px; padding: 10px; color: var(--t-fg); box-shadow: 0 12px 34px rgba(0,0,0,.16); }
 .rd-pop[hidden] { display: none; }
+/* lektor: oba panele (wybór + odtwarzacz) zwarte — telefon ma czytać tekst, nie przyciski (Bartek 03.12) */
+.rd-pop-tight { padding: 6px; }
+.rd-lektor-wybor { display: flex; gap: 4px; margin-bottom: 6px; }
+.rd-lektor-wybor .rd-btn { flex: 1 1 0; border: 1px solid var(--t-line); min-height: 40px; font-size: .92rem; }
+.rd-lektor-wybor .rd-btn[aria-pressed="true"] { background: var(--t-acc); color: var(--t-bg); border-color: var(--t-acc); }
 .rd-search { display: flex; gap: 6px; align-items: center; }
 .rd-search input { flex: 1 1 auto; min-width: 0; height: 44px; border-radius: 12px; border: 1px solid var(--t-line); background: var(--t-surf); color: var(--t-fg); padding: 0 12px; font: inherit; font-size: 1rem; }
 .rd-search input:focus { outline: 2px solid var(--t-acc); outline-offset: 1px; }
