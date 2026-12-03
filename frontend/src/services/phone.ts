@@ -91,7 +91,7 @@ export function joinMessage(r: JoinResult): string | null {
     case 'nieaktywny':
       return 'Kod grupy już nie działa (minął termin albo prowadząca go wyłączyła). Poczekaj — prowadząca wpuści Cię ręcznie albo poda nowy kod.';
     case 'imie_zajete':
-      return 'Numer i kod się zgadzają, ale w grupie jest już osoba o tym imieniu. Prowadząca nada Ci rozróżnienie (np. „Ania K.”) i wpuści.';
+      return 'Numer i PIN się zgadzają, ale w grupie jest już osoba o tym imieniu — wpisz inne imię.';
     case 'nie_dotyczy':
       return 'Kod grupy działa tylko dla kont założonych numerem telefonu. Poczekaj — prowadząca wpuści Cię ręcznie.';
     default:

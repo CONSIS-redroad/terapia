@@ -372,6 +372,34 @@ function CodeForm({ onSubmit }: { onSubmit: (code: string) => Promise<void> }) {
   );
 }
 
+/** „To imię już jest w grupie” (prowadzący 03.12 22:33: „powinno napisać, że jest już… i niech może zmienić”). */
+function NameTakenScreen({ taken, onSubmit, onSignOut }: { taken: string; onSubmit: (name: string) => Promise<void>; onSignOut: () => void }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const same = name.trim().toLocaleLowerCase('pl') === taken.trim().toLocaleLowerCase('pl');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || same) { setErr('Wpisz inne imię niż to, które już jest w grupie.'); return; }
+    setErr(''); setBusy(true);
+    try { await onSubmit(name); } catch (x) { setErr(String((x as Error).message ?? x)); }
+    setBusy(false);
+  };
+  return (
+    <Screen>
+      <form onSubmit={submit} className={card} aria-labelledby="imie-zajete">
+        <h1 id="imie-zajete" className="text-2xl font-extrabold">To imię już jest w grupie</h1>
+        <p className="mt-2 text-base text-fg2">W grupie jest już ktoś o imieniu <strong>„{taken}”</strong>. Wpisz inne — na przykład z pierwszą literą nazwiska („{taken} K.”) albo zdrobnienie. Numer i PIN są dobre, po zmianie wejdziesz od razu.</p>
+        <label className={`${label} mt-4 block`} htmlFor="nowe-imie">Imię widoczne dla grupy</label>
+        <input id="nowe-imie" type="text" required maxLength={40} autoComplete="given-name" value={name} onChange={e => setName(e.target.value)} className={`${input} mt-1`} />
+        <button type="submit" className={`${btnPrimary} mt-4 w-full`} disabled={busy || !name.trim()}>{busy ? 'Chwila…' : 'Zmień imię i wejdź'}</button>
+        {err && <p role="alert" className="mt-3 text-sm text-warn">{err}</p>}
+        <button type="button" className={`${btnGhost} mt-5`} onClick={onSignOut}><LogOut className="w-5 h-5" />Wyloguj</button>
+      </form>
+    </Screen>
+  );
+}
+
 function WaitingScreen({ name, status, onSignOut, codeMsg, onCode }: {
   name: string; status: MemberRow['status']; onSignOut: () => void; codeMsg?: string; onCode?: (code: string) => Promise<void>;
 }) {
@@ -412,6 +440,8 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   const [err, setErr] = useState('');
   const [codeMsg, setCodeMsg] = useState<string | undefined>();
   const [numerZajety, setNumerZajety] = useState(false);
+  // imię zajęte przy wejściu numerem + PIN (dolacz_kodem → imie_zajete): PIN czeka w pamięci strony, osoba wpisuje inne imię
+  const [imieZajete, setImieZajete] = useState<{ kod: string } | null>(null);
   const [api] = useState(supabaseEntryApi);
 
   useEffect(() => {
@@ -457,6 +487,8 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   /** Kod grupy sprawdza WYŁĄCZNIE baza (RPC dolacz_kodem, migracja 0017). */
   const submitCode = useCallback(async (code: string) => {
     const r = await sb.rpc('dolacz_kodem', { p_kod: code });
+    if (!r.error && (r.data as JoinResult)?.wynik === 'imie_zajete') { setImieZajete({ kod: code }); setCodeMsg(undefined); await loadMe(); return; }
+    setImieZajete(null);
     setCodeMsg(r.error ? 'Nie udało się połączyć — spróbuj za chwilę.' : joinMessage(r.data as JoinResult) ?? undefined);
     await loadMe();
   }, [sb, loadMe]);
@@ -491,8 +523,16 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
     await loadMe();
   }, [sb, uid, loadMe]);
 
+  /** Inne imię po „imię zajęte”: osoba niewpuszczona zmienia imię od razu (migracja 0018), potem ten sam PIN jeszcze raz. */
+  const retryName = useCallback(async (newName: string) => {
+    if (!imieZajete) return;
+    const up = await sb.from('members').update({ name: newName.trim() }).eq('id', uid);
+    if (up.error) throw new Error(up.error.message);
+    await submitCode(imieZajete.kod);
+  }, [sb, uid, imieZajete, submitCode]);
+
   const signOut = useCallback(async () => {
-    kodDoWyslania = null;
+    kodDoWyslania = null; setImieZajete(null);
     await sb.auth.signOut();
     setMember(undefined); setAcceptedAt(undefined); setIsAdmin(false); setCodeMsg(undefined);
   }, [sb]);
@@ -519,6 +559,9 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
           onDone={(n, ce) => { accept(n, ce).catch(e => setErr(String(e.message ?? e))); }} />
       </Screen>
     );
+  }
+  if (imieZajete && member.status === 'pending' && !isAdmin) {
+    return <NameTakenScreen taken={member.name} onSubmit={retryName} onSignOut={signOut} />;
   }
   if (member.status !== 'approved' && !isAdmin) {
     return <WaitingScreen name={member.name} status={member.status} onSignOut={signOut} codeMsg={codeMsg} onCode={isPhone ? submitCode : undefined} />;
