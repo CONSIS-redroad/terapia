@@ -16,6 +16,7 @@ import './reader.css';
 type Layout = 'gazeta' | 'czytanie';
 const K_POS = 'rr_czytnik_v1', K_LAYOUT = 'rr_czytnik_uklad_v1', K_SIZE = 'rr_czytnik_rozmiar_v1', K_VOICE = 'rr_czytnik_lektor_v1', K_SRC = 'rr_czytnik_zrodlo_v1';
 const RATES = [0.8, 1, 1.2, 1.4];
+const DOUBLE_TAP_MS = 320;   // dwa stuknięcia w tym czasie = „czytaj od tego akapitu”; pojedyncze czeka tyle na rozstrzygnięcie
 const SIZES = [0.94, 1, 1.06, 1.18, 1.32];   // mnożnik rem — 5 stopni, środek = domyślny
 const POS_MAX = 100;
 
@@ -254,30 +255,62 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     const i = blockAt(audioStarts(audioDur.current), a.t);
     if (i !== audioIdx.current) { audioIdx.current = i; mark(i); if (a.playing) follow(i); }
   };
-  // stuknięcie w akapit przy otwartym panelu nagrania albo w trakcie odtwarzania = nagranie od tego akapitu
+  // Stuknięcia w tekst, gdy lektor jest w użyciu (gra, pauza albo otwarty panel) — Bartek 03.12:
+  //   JEDNO stuknięcie = pauza / wznów, DWA szybkie stuknięcia w akapit = lektor od tego akapitu.
+  // Działa dla nagrania i dla głosu telefonu. Gdy lektor nie jest w użyciu, stuknięcia nic nie robią (zwykłe czytanie).
+  const speakingRef = useRef(speaking); speakingRef.current = speaking;
+  const lastTap = useRef<{ at: number; timer: number } | null>(null);
+  const lektorActive = (): boolean => {
+    if (nagranie) return !!audioCtl.current && (audioCtl.current.playing() || audioOn.current || panel === 'lektor');
+    return !!tts && (!!speakingRef.current || panel === 'lektor');
+  };
+  const togglePause = () => {
+    if (nagranie) {
+      const ctl = audioCtl.current; if (!ctl) return;
+      if (ctl.playing()) ctl.pause(); else { audioOn.current = true; ctl.play(); }
+    } else if (speakingRef.current === 'play') pause(); else play();
+  };
+  const startAt = (el: HTMLElement) => {
+    const i = segs().indexOf(el);
+    if (i < 0) return;
+    if (nagranie) {
+      const ctl = audioCtl.current;
+      const st = audioStarts(audioDur.current);
+      if (!ctl || !st.length) return;
+      const next = st.slice(i + 1).find(x => x > st[i]);
+      audioOn.current = true; audioIdx.current = blockAt(st, st[i]); mark(audioIdx.current);
+      ctl.seek(st[i] + Math.min(0.05, next !== undefined ? (next - st[i]) / 2 : 0.05));   // odrobina w głąb bloku — dekoder zaokrągla czas
+      if (!ctl.playing()) ctl.play();
+    } else if (tts) {
+      tts.cancel(); const gen = ++sayGen.current;
+      document.querySelectorAll('audio').forEach(a => a.pause());
+      setSpeaking('play'); speakFrom(i, gen);
+    }
+  };
   const onTapDown = (e: React.PointerEvent) => {
     tapDown.current = null;
-    const ctl = audioCtl.current;
-    if (!nagranie || !ctl || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, a, input, select, figure, .rd-resume')) return;   // obraz = powiększenie jak dotąd
+    if (!lektorActive()) return;
     const el = t.closest<HTMLElement>('[data-say]');
-    if (el) tapDown.current = { el, x: e.clientX, y: e.clientY, at: Date.now(), playing: ctl.playing(), panel };
+    if (el) tapDown.current = { el, x: e.clientX, y: e.clientY, at: Date.now(), playing: false, panel };
   };
   const onTapUp = (e: React.PointerEvent) => {
-    const d = tapDown.current, ctl = audioCtl.current;
+    const d = tapDown.current;
     tapDown.current = null;
-    if (!d || !ctl || (!d.playing && d.panel !== 'lektor')) return;
+    if (!d) return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10 || Date.now() - d.at > 600) return;   // przewijanie / długie przytrzymanie
     const sel = window.getSelection?.();
-    if (sel && !sel.isCollapsed && sel.toString().trim()) return;   // zaznaczanie tekstu nie przewija nagrania
-    const playing = ctl.playing(), el = d.el;
-    const st = audioStarts(audioDur.current), i = segs().indexOf(el);
-    if (i < 0 || !st.length) return;
-    const next = st.slice(i + 1).find(x => x > st[i]);
-    audioOn.current = true; audioIdx.current = blockAt(st, st[i]); mark(audioIdx.current);
-    ctl.seek(st[i] + Math.min(0.05, next !== undefined ? (next - st[i]) / 2 : 0.05));   // odrobina w głąb bloku — dekoder zaokrągla czas
-    if (!playing) ctl.play();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;   // zaznaczanie tekstu nie rusza lektora
+    const now = Date.now(), prev = lastTap.current;
+    if (prev && now - prev.at < DOUBLE_TAP_MS) {   // drugie stuknięcie — lektor od tego akapitu
+      window.clearTimeout(prev.timer); lastTap.current = null;
+      startAt(d.el);
+      return;
+    }
+    const timer = window.setTimeout(() => { lastTap.current = null; togglePause(); }, DOUBLE_TAP_MS);
+    lastTap.current = { at: now, timer };
   };
   const wybierz = (z: 'nagranie' | 'glos') => {
     if (z === zrodlo) return;
@@ -543,7 +576,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
 
           {sheets.map((sh, si) => (
             <section key={si} className="rd-sheet">
-              {head(sh.page)}
+              {sh.page && head(sh.page)}
               <div className="rd-cols">
                 {sh.secs.map(i => {
                   const s = item.sections[i];

@@ -28,7 +28,7 @@
   --rd-hit: #854d0e;
   --rd-hit-cur: #d97706;
 }
-.rd-scroll { position: relative; /* offsetTop nagłówków liczony od tekstu */ flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: auto; }
+.rd-scroll { touch-action: manipulation; /* dwa stuknięcia = lektor od akapitu, nie powiększenie */ position: relative; /* offsetTop nagłówków liczony od tekstu */ flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-behavior: auto; }
 
 /* ---------- pasek narzędzi (styl aplikacji) ---------- */
 .rd-bar { flex: 0 0 auto; position: relative; z-index: 2; padding: max(8px, env(safe-area-inset-top)) 10px 6px; }

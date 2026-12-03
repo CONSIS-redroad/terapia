@@ -24,7 +24,7 @@ function store(key: string, value?: string): string | null {
 /** Stan nagrania dla czytnika (śledzenie akapitu, D046). */
 export interface AudioState { t: number; dur: number; playing: boolean; ended?: boolean }
 /** Sterowanie z zewnątrz (czytnik: stuknięcie w akapit = przeskok nagrania). */
-export interface AudioControl { seek: (t: number) => void; play: () => void; playing: () => boolean }
+export interface AudioControl { seek: (t: number) => void; play: () => void; pause: () => void; playing: () => boolean }
 
 export const AudioPlayer: React.FC<{
   src: string;
@@ -101,6 +101,7 @@ export const AudioPlayer: React.FC<{
   if (control) control.current = {
     seek,
     play: () => { const a = ref.current; if (a && a.paused) void a.play().catch(() => setErr('Nie udało się odtworzyć nagrania. Spróbuj ponownie.')); },
+    pause: () => { ref.current?.pause(); },
     playing: () => !!ref.current && !ref.current.paused && !ref.current.ended,
   };
   useEffect(() => () => { if (control) control.current = null; }, [control]);
