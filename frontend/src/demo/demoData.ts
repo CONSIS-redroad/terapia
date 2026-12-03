@@ -76,7 +76,10 @@ export const DEMO_MATERIALS: Material[] = [
   { id: 'mt-1', category: 'zajecia', title: 'Zasady grupy (1 strona)', kind: 'pdf', url: '#demo-plik', addedAt: tuesday(-6, 12), meetingId: 'sp-1' },
   { id: 'mt-2', category: 'zajecia', title: 'Karta pracy: mapa napięcia w ciele', kind: 'pdf', url: '#demo-plik', addedAt: tuesday(-5, 12), meetingId: 'sp-2' },
   { id: 'mt-3', category: 'podcast', title: 'Ćwiczenie oddechowe 4-7-8 (nagranie)', kind: 'audio', url: 'https://example.com/nagranie-demo', addedAt: tuesday(-4, 12), meetingId: 'sp-3', note: 'Link zewnętrzny — nagrania nie trzymamy na naszym serwerze.' },
-  { id: 'mt-4', category: 'film', title: 'Film: jak działa reakcja stresowa', kind: 'video', url: 'https://www.youtube.com/', addedAt: tuesday(-4, 13), meetingId: 'sp-3' },
+  { id: 'mt-4', category: 'film', title: 'Film: jak działa reakcja stresowa', kind: 'video', url: 'https://www.youtube.com/', addedAt: tuesday(-4, 13), meetingId: 'sp-3',
+    // demo kontekstu z grupy WhatsApp (0021) — zmyślone
+    wa: { autor: 'Kasia', at: '2026-11-28T19:42', tekst: 'Obejrzyjcie, krótko i na temat — u mnie działa ten oddech.',
+      komentarze: [{ autor: 'Tomek', at: '2026-11-28T19:50', tekst: 'Dzięki, spróbuję jutro.' }, { autor: 'Ola', at: '2026-11-28T20:05', tekst: 'Super, zapisuję.' }] } },
   { id: 'mt-5', category: 'zajecia', title: 'Dzienniczek myśli — wzór', kind: 'pdf', url: '#demo-plik', addedAt: tuesday(-3, 9), meetingId: 'sp-4' },
   { id: 'mt-6', category: 'zajecia', title: 'Grafika: koło emocji', kind: 'image', url: '#demo-plik', addedAt: tuesday(-2, 9), meetingId: 'sp-5' },
   { id: 'mt-7', category: 'poradnik', title: 'Lista praw asertywnych', kind: 'pdf', url: '#demo-plik', addedAt: tuesday(-1, 9), meetingId: 'sp-6' },

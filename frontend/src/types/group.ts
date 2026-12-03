@@ -95,7 +95,12 @@ export interface Material {
   note?: string;
   /** Miniatura (data URL JPEG z bazy, migracja 0020) — podgląd w Mediach bez obcych serwerów. */
   thumb?: string;
+  /** Skąd się wziął: wpis z grupy WhatsApp + wiadomości pod nim (migracja 0021). */
+  wa?: WaKontekst;
 }
+
+export interface WaWpis { autor: string; at: string; tekst: string }
+export interface WaKontekst extends WaWpis { komentarze: WaWpis[] }
 
 export interface Announcement {
   id: string;
