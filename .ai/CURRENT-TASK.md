@@ -1,6 +1,6 @@
 # Current Task — stan na 03.12.2026
 
-> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D047; D042–D045 leżą na gałęziach niewydanych) i koniec `.ai/CHANGELOG.md`.
+> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D048; D042, D043, D045 leżą na gałęziach niewydanych) i koniec `.ai/CHANGELOG.md`.
 > Treści grupy (imiona, notatki, zdjęcia tablicy, skany, PDF z zajęć) NIGDY w repo — leżą w Supabase grupy;
 > pliki robocze od prowadzącego trzymaj w `prywatne/` (w `.gitignore`).
 
@@ -9,9 +9,6 @@
 Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main (konflikty: wersja w `package.json`,
 `.ai/DECISIONS.md`, `.ai/CHANGELOG.md`).
 
-- `wejscie-telefon-kod` (0.17.0, D044): wejście telefonem + 5-cyfrowy kod grupy (kod ważny do wt. 08.12), potem imię
-  + hasło, e-mail dobrowolny. Czeka na „wrzucaj” prowadzącego; po scaleniu migracja 0017 i ustawienie kodu
-  (wartość kodu NIGDY w repo ani na czacie).
 - `szyfrowanie-bez-pin` (0.16.0, D042–D043): szyfrowanie notatek bez PIN-u — czeka na decyzję prowadzącego.
 - `import-whatsapp` (D045): import zdjęć z WhatsAppa do zajęć wg daty (skrypt już użyty na żywo; gałąź = kod i opis).
 - `ocr9-przez-tomka`: OCR PDF-ów z Mediów przez OCR9 na komputerze Tomka.
@@ -19,9 +16,12 @@ Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main
 
 ## Co działa na żywo
 
-- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.15.4**
+- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.2**
   (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
-- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`.
+- **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`, `0018` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
+- **Ekran logowania (D048, od 0.17.1):** 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → „Rejestracja
+  e-mailem” (czeka na wpuszczenie) albo „Dla orłów” (numer z listy `phone_invites` + PIN podany na grupie, D044 — PIN ważny
+  do wt. 08.12, ustawia prowadzący w panelu Admin; wartość NIGDY w repo/czacie). Imię zajęte → ekran zmiany imienia (0018).
 - **Logowanie (D025, D033):** Google albo e-mail + hasło bez potwierdzania maila. Admin = e-mail z tabeli `admins`
   (prowadzący). Zaproszenie (`invites`: e-mail + imię) wpuszcza od razu **tylko przy logowaniu Google**;
   konto z hasłem zawsze trafia do kolejki „czeka na akceptację”.
@@ -92,7 +92,13 @@ spauzowany — przywrócić projekt w panelu Supabase (konto organizacji grupy).
 Treść (tematy, prace, członkowie) NIE w repo — opis w `prywatne/STAN_DANYCH.md` (lokalnie, w `.gitignore`)
 albo zapytaniem SQL do bazy. Skrót: jedna seria zajęć, czat wyczyszczony 13.10 przed prezentacją dla grupy.
 
-## Wejście numerem telefonu + kod grupy — 0.17.0, gałąź `wejscie-telefon-kod` (NIEWDROŻONE, 02.12.2026)
+## Wejście numerem telefonu + kod grupy — 0.17.0 (WDROŻONE 03.12.2026 ~21:50, potem 0.17.1–0.17.2)
+
+**Stan po wdrożeniu (03.12):** migracje 0017 i 0018 na żywo; 14 numerów na liście; 2 uczestniczki z kontami sprzed zmiany
+przypięte do swoich numerów; numer testowy prowadzącego po teście wyczyszczony (konto usunięte jak „Zwolnij”, kopia wiersza
+w `prywatne/_kosz_lokalny/`). **Zostaje:** prowadzący ustawia PIN w panelu; współprowadząca — po jej wejściu numerem
+przenieść `admins.email` na `tel48…@terapia.invalid` i usunąć stare konto e-mail (kroki niżej, p. 4); limit logowań Auth
+na IP przed wtorkiem — sprawdzić w panelu Supabase (nie sprawdzone). Lista kroków niżej = historia wdrożenia.
 
 Opis: D044. Kod ma działać do **wtorku 08.12.2026 włącznie**. Wartość kodu ustawia prowadzący — NIGDY w repo, commitach, testach,
 raportach ani logach (testy używają zmyślonego 12345 i numerów 48 10x… — kierunkowego 10 nie ma w PL).

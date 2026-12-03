@@ -48,3 +48,10 @@ Twarde zasady niżej pochodzą od prowadzącego (cytaty w MEMO RedRoad: `domains
     Po wydaniu sprawdź `…/terapia/grupa/version.json`, nie sam „success” builda. Dwa wydania pod rząd przeładują użytkownikowi stronę.
 20. Migracje bazy: najpierw próba w transakcji z `raise exception` (rollback), potem na żywo; nowe kolumny zapasowe w `docs/ZAPAS_KOLUMN.md`.
 21. Baza zasypia po ~7 dniach ciszy (free tier) — keepalive `tools/alina_supabase_keepalive.py` w workspace RedRoad (schtask 09:17).
+22. KAŻDE wydanie opisane w md w tym samym albo następnym PR (prowadzący 03.12: „opisuj zmiany w md”): `.ai/CHANGELOG.md`
+    (co + po co + jak sprawdzone), decyzja w `.ai/DECISIONS.md`, stan w `.ai/CURRENT-TASK.md` (wersja na żywo, migracje, co zostało),
+    instrukcja admina, gdy zmienia się to, co klika prowadzący. Rebase z konfliktem w `.ai/*.md`: NIE „obie strony” na ślepo —
+    przy wielu commitach zmieniających tę samą linię zostają duplikaty (03.12: 4× D044).
+23. Bezpieczeństwo przy każdej zmianie logowania, RLS, funkcji SECURITY DEFINER albo pól wpisywanych przez uczestników
+    (prowadzący 03.12: „sprawdzaj bezpieczeństwo systemu, luki, możliwości złamania”): adwersarz offline (testy pglite w
+    `supabase/tests/`, bez wywołań żywego projektu), wynik i zaakceptowane ryzyka w `docs/SECURITY.md` / `.ai/DECISIONS.md`.
