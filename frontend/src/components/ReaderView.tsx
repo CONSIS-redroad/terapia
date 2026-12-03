@@ -14,7 +14,7 @@ import { AudioPlayer, type AudioControl, type AudioState } from './AudioPlayer';
 import './reader.css';
 
 type Layout = 'gazeta' | 'czytanie';
-const K_POS = 'rr_czytnik_v1', K_LAYOUT = 'rr_czytnik_uklad_v1', K_SIZE = 'rr_czytnik_rozmiar_v1', K_VOICE = 'rr_czytnik_lektor_v1';
+const K_POS = 'rr_czytnik_v1', K_LAYOUT = 'rr_czytnik_uklad_v1', K_SIZE = 'rr_czytnik_rozmiar_v1', K_VOICE = 'rr_czytnik_lektor_v1', K_SRC = 'rr_czytnik_zrodlo_v1';
 const RATES = [0.8, 1, 1.2, 1.4];
 const SIZES = [0.94, 1, 1.06, 1.18, 1.32];   // mnożnik rem — 5 stopni, środek = domyślny
 const POS_MAX = 100;
@@ -81,6 +81,9 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => plVoices());
   const [pref, setPref] = useState<VoicePref>(() => loadVoicePref());
   const [speaking, setSpeaking] = useState<'' | 'play' | 'pause'>('');
+  // dwa lektory, gdy lektura ma nagranie: NAGRANIE (MP3, np. ElevenLabs — domyślnie) albo GŁOS TELEFONU (synteza) — Bartek 03.12
+  const [zrodlo, setZrodlo] = useState<'nagranie' | 'glos'>(() => (read(K_SRC) === 'glos' ? 'glos' : 'nagranie'));
+  const nagranie = !!item.audio && (zrodlo === 'nagranie' || !tts);
   const sayIdx = useRef(-1);
   const prefRef = useRef(pref); prefRef.current = pref;
   const voicesRef = useRef(voices); voicesRef.current = voices;
@@ -255,7 +258,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
   const onTapDown = (e: React.PointerEvent) => {
     tapDown.current = null;
     const ctl = audioCtl.current;
-    if (!item.audio || !ctl || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!nagranie || !ctl || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, a, input, select, figure, .rd-resume')) return;   // obraz = powiększenie jak dotąd
     const el = t.closest<HTMLElement>('[data-say]');
@@ -275,6 +278,12 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     audioOn.current = true; audioIdx.current = blockAt(st, st[i]); mark(audioIdx.current);
     ctl.seek(st[i] + Math.min(0.05, next !== undefined ? (next - st[i]) / 2 : 0.05));   // odrobina w głąb bloku — dekoder zaokrągla czas
     if (!playing) ctl.play();
+  };
+  const wybierz = (z: 'nagranie' | 'glos') => {
+    if (z === zrodlo) return;
+    if (z === 'nagranie') stop(); else document.querySelectorAll('audio').forEach(a => a.pause());
+    audioOn.current = false; audioIdx.current = -1; mark(-1);
+    setZrodlo(z); write(K_SRC, z);
   };
   const savePref = (p: VoicePref) => { prefRef.current = p; setPref(p); write(K_VOICE, JSON.stringify(p)); if (speaking === 'play') { tts?.cancel(); const gen = ++sayGen.current; setTimeout(() => speakFrom(sayIdx.current, gen), 50); } };
 
@@ -433,7 +442,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
           <div className="rd-title"><span className="rd-title-name">{item.title}</span><small>{Math.round(progress * 100)}%<span className="rd-min"> · ok. {minutes} min czytania</span></small></div>
           <button type="button" className="rd-btn" aria-expanded={panel === 'szukaj'} onClick={() => setPanel(p => (p === 'szukaj' ? '' : 'szukaj'))} aria-label="Szukaj w tekście"><Search /><span className="rd-btn-label">Szukaj</span></button>
           {chapters.length > 0 && <button type="button" className="rd-btn" aria-expanded={panel === 'rozdzialy'} onClick={() => setPanel(p => (p === 'rozdzialy' ? '' : 'rozdzialy'))} aria-label="Rozdziały"><List /><span className="rd-btn-label">Rozdziały</span></button>}
-          {(item.audio || tts) && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label={item.audio ? 'Lektor — nagranie' : 'Lektor — czytaj na głos'}><Headphones /><span className="rd-btn-label">Lektor</span></button>}
+          {(item.audio || tts) && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label={nagranie ? 'Lektor — nagranie' : 'Lektor — czytaj na głos'}><Headphones /><span className="rd-btn-label">Lektor</span></button>}
           {hasSrc && <button type="button" className="rd-btn" onClick={openSource} aria-label="Źródło — skan oryginału w miejscu, które czytasz"><FileText /><span className="rd-btn-label">Źródło</span></button>}
           <button type="button" className="rd-btn" aria-expanded={panel === 'aa'} onClick={() => setPanel(p => (p === 'aa' ? '' : 'aa'))} aria-label="Wielkość tekstu"><Type /><span className="rd-btn-label">Tekst</span></button>
           <button type="button" className="rd-btn" onClick={() => setL(layout === 'gazeta' ? 'czytanie' : 'gazeta')}
@@ -463,21 +472,31 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
             ))}
           </ol>
         </div>
-        {/* Jest nagranie (np. ElevenLabs) → lektorem jest NAGRANIE, bez syntezy przeglądarki (Bartek 02.12: „dwie możliwości — lektor i mp3”) */}
-        {item.audio && (
-          <div className="rd-pop" hidden={panel !== 'lektor'}>
-            <AudioPlayer src={item.audio} storageKey={item.id} title={item.title} artist={item.author} artwork={item.cover} onTime={onAudio} control={audioCtl} />
-          </div>
-        )}
-        <div className="rd-pop" hidden={panel !== 'lektor' || !!item.audio}>
+        {/* Lektor: gdy lektura ma nagranie (np. ElevenLabs) — dwa lektory do wyboru: nagranie (domyślnie) albo głos telefonu (Bartek 03.12: „opcja 2 lektorów”).
+            Jeden zwarty panel — telefon ma pokazywać tekst, nie przyciski. */}
+        {(item.audio || tts) && (
+          <div className="rd-pop rd-pop-tight" hidden={panel !== 'lektor'}>
+            {item.audio && tts && (
+              <div className="rd-lektor-wybor" role="group" aria-label="Wybór lektora">
+                <button type="button" className="rd-btn" aria-pressed={zrodlo === 'nagranie'} onClick={() => wybierz('nagranie')}>Nagranie</button>
+                <button type="button" className="rd-btn" aria-pressed={zrodlo === 'glos'} onClick={() => wybierz('glos')}>Głos telefonu</button>
+              </div>
+            )}
+            {item.audio && (
+              <div hidden={!nagranie}>
+                <AudioPlayer compact src={item.audio} storageKey={item.id} title={item.title} artist={item.author} artwork={item.cover} onTime={onAudio} control={audioCtl} />
+              </div>
+            )}
+            <div hidden={nagranie}>
           <div className="rd-say-row">
             {speaking === 'play'
               ? <button type="button" className="rd-btn rd-btn-main" onClick={pause}><Pause />Pauza</button>
               : <button type="button" className="rd-btn rd-btn-main" onClick={play}><Play />{speaking === 'pause' ? 'Wznów' : 'Czytaj na głos'}</button>}
             <button type="button" className="rd-btn" onClick={stop} disabled={!speaking} aria-label="Zatrzymaj lektora"><Square /></button>
-            <span className="rd-say-rates" role="group" aria-label="Tempo czytania">
-              {RATES.map(r => <button key={r} type="button" className="rd-btn" aria-pressed={(pref.rate ?? 1) === r} onClick={() => savePref({ ...pref, rate: r })}>{String(r).replace('.', ',')}×</button>)}
-            </span>
+            {(() => {   // tempo jednym przyciskiem po kolei (jak w nagraniu) — mniej miejsca na telefonie
+              const r = pref.rate ?? 1, i = RATES.indexOf(r), n = RATES[(i + 1) % RATES.length] ?? 1, pl = (x: number) => String(x).replace('.', ',');
+              return <span className="rd-say-rates"><button type="button" className="rd-btn" onClick={() => savePref({ ...pref, rate: n })} aria-label={`Tempo ${pl(r)}×, zmień na ${pl(n)}×`}>{pl(r)}×</button></span>;
+            })()}
           </div>
           {voices.length > 1 && (
             <label className="rd-say-voice">Głos
@@ -487,7 +506,9 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
             </label>
           )}
           {!voices.length && <p className="rd-say-note">Na tym urządzeniu nie widać polskiego głosu. Android: Ustawienia → Zamiana tekstu na mowę → język polski. iPhone: Ustawienia → Dostępność → Treść mówiona → Głosy → Polski.</p>}
-        </div>
+            </div>
+          </div>
+        )}
         <div className="rd-pop" hidden={panel !== 'aa'}>
           <div className="rd-sizes" role="group" aria-label="Wielkość tekstu w czytniku">
             {SIZES.map((s, i) => (

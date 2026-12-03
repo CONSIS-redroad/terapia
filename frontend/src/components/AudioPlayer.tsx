@@ -37,7 +37,9 @@ export const AudioPlayer: React.FC<{
   onTime?: (s: AudioState) => void;
   /** uchwyt do przewijania/odtwarzania z zewnątrz — opcjonalnie */
   control?: React.RefObject<AudioControl | null>;
-}> = ({ src, storageKey, title, artist, artwork, onTime: onTimeCb, control }) => {
+  /** wersja zwarta (czytnik na telefonie): jeden rząd przycisków + cienki pasek, tempo jednym przyciskiem po kolei */
+  compact?: boolean;
+}> = ({ src, storageKey, title, artist, artwork, onTime: onTimeCb, control, compact }) => {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -141,9 +143,7 @@ export const AudioPlayer: React.FC<{
   }, [posKey]);
 
   const btn = 'tap min-w-11 h-11 inline-flex items-center justify-center rounded-full border border-line bg-surf text-fg hover:bg-surf2 cursor-pointer';
-
-  return (
-    <div className="rounded-xl bg-surf border border-line p-3 space-y-2 min-w-0" aria-label={`Nagranie: ${title}`}>
+  const audioEl = (
       <audio ref={ref} src={src} preload="metadata"
         onLoadedMetadata={onMeta} onTimeUpdate={onTime}
         onPlay={() => {
@@ -154,6 +154,42 @@ export const AudioPlayer: React.FC<{
         }} onPause={() => { setPlaying(false); report(); }}
         onEnded={() => { setPlaying(false); store(posKey, ''); report(true); }}
         onError={() => setErr('Nagranie jest chwilowo niedostępne.')} />
+  );
+  const slider = (
+    <input type="range" min={0} max={dur || 0} step={1} value={Math.min(time, dur || 0)}
+      onChange={e => seek(Number(e.target.value))} aria-label="Przewijanie nagrania"
+      className="w-full min-w-0 accent-sky-500 cursor-pointer" />
+  );
+
+  if (compact) {
+    const sb = 'tap w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-full text-fg hover:bg-surf2 cursor-pointer';
+    const nextRate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+    const pl = (r: number) => String(r).replace('.', ',');
+    return (
+      <div className="min-w-0" aria-label={`Nagranie: ${title}`}>
+        {audioEl}
+        <div className="flex items-center gap-1 min-w-0">
+          <button type="button" onClick={toggle} aria-label={playing ? 'Pauza' : 'Odtwórz'}
+            className="tap w-11 h-11 shrink-0 inline-flex items-center justify-center rounded-full bg-sky-500/20 text-acc border border-sky-400/30 hover:bg-sky-500/30 cursor-pointer">
+            {playing ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+          </button>
+          <button type="button" onClick={() => skip(-15)} className={sb} aria-label="Cofnij 15 sekund"><RotateCcw className="w-4 h-4" /></button>
+          <button type="button" onClick={() => skip(15)} className={sb} aria-label="Do przodu 15 sekund"><RotateCw className="w-4 h-4" /></button>
+          <span className="ml-auto text-xs text-mut tabular-nums shrink-0">{fmt(time)} / {fmt(dur)}</span>
+          <button type="button" onClick={() => setRate(nextRate)} aria-label={`Tempo ${pl(rate)}×, zmień na ${pl(nextRate)}×`}
+            className="tap min-w-11 h-9 px-2 shrink-0 rounded-full border border-line bg-surf text-sm text-fg2 hover:bg-surf2 cursor-pointer tabular-nums">
+            {pl(rate)}×
+          </button>
+        </div>
+        <div className="px-1 pt-0.5">{slider}</div>
+        {err && <p className="text-sm text-bad mt-1" role="alert">{err}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl bg-surf border border-line p-3 space-y-2 min-w-0" aria-label={`Nagranie: ${title}`}>
+      {audioEl}
 
       <div className="flex items-center gap-2 min-w-0">
         <button type="button" onClick={() => skip(-15)} className={btn} aria-label="Cofnij 15 sekund"><RotateCcw className="w-5 h-5" /></button>
@@ -165,9 +201,7 @@ export const AudioPlayer: React.FC<{
         <span className="ml-auto text-sm text-mut tabular-nums shrink-0">{fmt(time)} / {fmt(dur)}</span>
       </div>
 
-      <input type="range" min={0} max={dur || 0} step={1} value={Math.min(time, dur || 0)}
-        onChange={e => seek(Number(e.target.value))} aria-label="Przewijanie nagrania"
-        className="w-full min-w-0 accent-sky-500 cursor-pointer" />
+      {slider}
 
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Tempo czytania">
         <span className="text-sm text-mut mr-1">Tempo</span>
