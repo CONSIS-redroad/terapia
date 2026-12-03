@@ -9,6 +9,8 @@ import { ArrowLeft, BookOpen, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
 import type { ArchiveBlock, ArchiveItem } from '../services/archive';
 import { sectionBlocks } from '../services/archive';
 import { pullReading, pushReading } from '../services/readingSync';
+import { blockAt, blockStarts, syncChars, type SyncBlock } from '../services/audioSync';
+import { AudioPlayer, type AudioControl, type AudioState } from './AudioPlayer';
 import './reader.css';
 
 type Layout = 'gazeta' | 'czytanie';
@@ -50,6 +52,8 @@ type Sheet = { page?: string; secs: number[] };
 const tts = typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null;
 // tytuły (h1/h2) i wyróżnienia: wolniej i z pauzą — granica rozdziału ma być słyszalna (Bartek 18.11)
 const HEAD_PAUSE_BEFORE = 700, HEAD_PAUSE_AFTER = 1100;
+// śledzenie NAGRANIA (D046): po ręcznym przewinięciu czytnik nie goni nagrania przez 5 s
+const FOLLOW_PAUSE_MS = 5000;
 const isHead = (el?: Element | null) => !!el && (el.tagName === 'H1' || el.tagName === 'H2' || el.classList.contains('rd-callout'));
 function plVoices(): SpeechSynthesisVoice[] {
   if (!tts) return [];
@@ -96,6 +100,15 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
   const moved = useRef(false); // zapisujemy miejsce dopiero, gdy czytelnik naprawdę przewinął (samo otwarcie/zamknięcie nie kasuje)
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  // nagranie: uchwyt odtwarzacza, czytany blok, starty bloków (liczone raz na długość nagrania), ręczne przewijanie
+  const audioCtl = useRef<AudioControl | null>(null);
+  const audioIdx = useRef(-1);
+  const audioOn = useRef(false);     // nagranie ruszyło w tym otwarciu czytnika — dopiero wtedy podświetlamy
+  const audioDur = useRef(0);
+  const startsCache = useRef<{ dur: number; n: number; starts: number[] } | null>(null);
+  const userScrollAt = useRef(0);
+  // stuknięcie zapamiętane przy pointerdown: dotknięcie zamyka panel i tekst podjeżdża, więc „click” trafiłby gdzie indziej
+  const tapDown = useRef<{ el: HTMLElement; x: number; y: number; at: number; playing: boolean; panel: string } | null>(null);
   // miejsce z konta: nowsze niż na tym urządzeniu → „Czytaj dalej” od niego (dopóki czytelnik sam nie przewinął)
   useEffect(() => {
     let live = true;
@@ -157,7 +170,11 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     return () => { tts.removeEventListener?.('voiceschanged', upd); sayGen.current++; tts.cancel(); };
   }, []);
   const segs = () => [...(scrollRef.current?.querySelectorAll<HTMLElement>('[data-say]') ?? [])];
-  const mark = (i: number) => segs().forEach((e, j) => e.classList.toggle('rd-say', j === i));
+  // podświetlenie czytanego bloku (lektor przeglądarki i nagranie); aria-current bez regionu live — czytnik ekranu nie jest zalewany
+  const mark = (i: number) => segs().forEach((e, j) => {
+    e.classList.toggle('rd-say', j === i);
+    if (j === i) e.setAttribute('aria-current', 'true'); else e.removeAttribute('aria-current');
+  });
   const speakFrom = (i: number, gen: number) => {
     const list = segs(), el = list[i];
     if (!tts || !el || gen !== sayGen.current) { if (gen === sayGen.current) { setSpeaking(''); mark(-1); } return; }
@@ -203,6 +220,62 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
   // pauza = zatrzymaj i zapamiętaj akapit (pause() na Androidzie bywa zawodne)
   const pause = () => { sayGen.current++; tts?.cancel(); setSpeaking('pause'); };
   const stop = () => { sayGen.current++; tts?.cancel(); setSpeaking(''); sayIdx.current = -1; mark(-1); };
+  // ───── nagranie: który blok czyta lektor w sekundzie t (D046) ─────
+  const audioStarts = (dur: number): number[] => {
+    const list = segs();
+    const c = startsCache.current;
+    if (c && c.dur === dur && c.n === list.length) return c.starts;
+    const blocks: SyncBlock[] = list.map(e => ({
+      // okładka (motto, tytuł, autor) nie jest w nagraniu; lead jest (nagranie zaczyna się od niego)
+      kind: e.tagName === 'H2' ? 'head' : e.closest('.rd-cover') && !e.classList.contains('rd-lead') ? 'skip' : 'text',
+      chars: syncChars(e.textContent),
+    }));
+    const starts = blockStarts(blocks, dur, item.audioSync);
+    startsCache.current = { dur, n: list.length, starts };
+    return starts;
+  };
+  const follow = (i: number) => {
+    const sc = scrollRef.current, el = segs()[i];
+    if (!sc || !el || Date.now() - userScrollAt.current < FOLLOW_PAUSE_MS) return;
+    const r = el.getBoundingClientRect(), c = sc.getBoundingClientRect();
+    if (r.top >= c.top + 40 && r.bottom <= c.bottom - 40) return;   // widoczny — nie ruszamy strony
+    if (r.top >= c.top + 40 && r.top < c.bottom - c.height / 3) return;   // długi akapit, początek już na ekranie
+    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    sc.scrollTo({ top: sc.scrollTop + r.top - c.top - sc.clientHeight / 3, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  const onAudio = (a: AudioState) => {
+    if (Number.isFinite(a.dur) && a.dur > 0) audioDur.current = a.dur;
+    if (a.playing) audioOn.current = true;
+    if (!audioOn.current) return;
+    if (a.ended) { audioOn.current = false; audioIdx.current = -1; mark(-1); return; }
+    const i = blockAt(audioStarts(audioDur.current), a.t);
+    if (i !== audioIdx.current) { audioIdx.current = i; mark(i); if (a.playing) follow(i); }
+  };
+  // stuknięcie w akapit przy otwartym panelu nagrania albo w trakcie odtwarzania = nagranie od tego akapitu
+  const onTapDown = (e: React.PointerEvent) => {
+    tapDown.current = null;
+    const ctl = audioCtl.current;
+    if (!item.audio || !ctl || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('button, a, input, select, figure, .rd-resume')) return;   // obraz = powiększenie jak dotąd
+    const el = t.closest<HTMLElement>('[data-say]');
+    if (el) tapDown.current = { el, x: e.clientX, y: e.clientY, at: Date.now(), playing: ctl.playing(), panel };
+  };
+  const onTapUp = (e: React.PointerEvent) => {
+    const d = tapDown.current, ctl = audioCtl.current;
+    tapDown.current = null;
+    if (!d || !ctl || (!d.playing && d.panel !== 'lektor')) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 10 || Date.now() - d.at > 600) return;   // przewijanie / długie przytrzymanie
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;   // zaznaczanie tekstu nie przewija nagrania
+    const playing = ctl.playing(), el = d.el;
+    const st = audioStarts(audioDur.current), i = segs().indexOf(el);
+    if (i < 0 || !st.length) return;
+    const next = st.slice(i + 1).find(x => x > st[i]);
+    audioOn.current = true; audioIdx.current = blockAt(st, st[i]); mark(audioIdx.current);
+    ctl.seek(st[i] + Math.min(0.05, next !== undefined ? (next - st[i]) / 2 : 0.05));   // odrobina w głąb bloku — dekoder zaokrągla czas
+    if (!playing) ctl.play();
+  };
   const savePref = (p: VoicePref) => { prefRef.current = p; setPref(p); write(K_VOICE, JSON.stringify(p)); if (speaking === 'play') { tts?.cancel(); const gen = ++sayGen.current; setTimeout(() => speakFrom(sayIdx.current, gen), 50); } };
 
   useEffect(() => {
@@ -220,9 +293,21 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
       if (moved.current) { clearTimeout(t); t = window.setTimeout(() => savePos(item.id, p), 400); }
       if (p > 0.03) setResume(0);
     };
+    // przewijanie przez CZŁOWIEKA (kółko, palec, klawisze, pasek przewijania) wstrzymuje śledzenie nagrania na 5 s
+    const byHand = () => { userScrollAt.current = Date.now(); };
+    const byKey = (e: KeyboardEvent) => { if (/^(Page(Up|Down)|Arrow(Up|Down)|Home|End| )$/.test(e.key)) byHand(); };
+    const byBar = (e: PointerEvent) => { if (e.target === el) byHand(); };
     el.addEventListener('scroll', onScroll, { passive: true });
+    el.addEventListener('wheel', byHand, { passive: true });
+    el.addEventListener('touchmove', byHand, { passive: true });
+    el.addEventListener('pointerdown', byBar);
+    window.addEventListener('keydown', byKey);
     onScroll();
-    return () => { el.removeEventListener('scroll', onScroll); clearTimeout(t); if (moved.current) savePos(item.id, lastP.current); };
+    return () => {
+      el.removeEventListener('scroll', onScroll); el.removeEventListener('wheel', byHand); el.removeEventListener('touchmove', byHand);
+      el.removeEventListener('pointerdown', byBar); window.removeEventListener('keydown', byKey);
+      clearTimeout(t); if (moved.current) savePos(item.id, lastP.current);
+    };
   }, [item.id, measure]);
 
   // zmiana układu / wielkości: zostań w tym samym miejscu tekstu
@@ -274,7 +359,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
   }, []);
   useEffect(() => { if (panel === 'szukaj') inputRef.current?.focus({ preventScroll: true }); }, [panel]);
   // React nadpisuje className akapitu przy zmianie układu — przywróć podświetlenie czytanego akapitu
-  useEffect(() => { if (speaking) mark(sayIdx.current); });
+  useEffect(() => { if (speaking) mark(sayIdx.current); else if (audioOn.current) mark(audioIdx.current); });
 
   // przewijanie strony pod czytnikiem zablokowane, póki czytnik otwarty
   useEffect(() => { const o = document.body.style.overflow; document.body.style.overflow = 'hidden'; return () => { document.body.style.overflow = o; }; }, []);
@@ -348,7 +433,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
           <div className="rd-title"><span className="rd-title-name">{item.title}</span><small>{Math.round(progress * 100)}%<span className="rd-min"> · ok. {minutes} min czytania</span></small></div>
           <button type="button" className="rd-btn" aria-expanded={panel === 'szukaj'} onClick={() => setPanel(p => (p === 'szukaj' ? '' : 'szukaj'))} aria-label="Szukaj w tekście"><Search /><span className="rd-btn-label">Szukaj</span></button>
           {chapters.length > 0 && <button type="button" className="rd-btn" aria-expanded={panel === 'rozdzialy'} onClick={() => setPanel(p => (p === 'rozdzialy' ? '' : 'rozdzialy'))} aria-label="Rozdziały"><List /><span className="rd-btn-label">Rozdziały</span></button>}
-          {tts && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label="Lektor — czytaj na głos"><Headphones /><span className="rd-btn-label">Lektor</span></button>}
+          {(item.audio || tts) && <button type="button" className="rd-btn" aria-expanded={panel === 'lektor'} aria-pressed={speaking === 'play'} onClick={() => setPanel(p => (p === 'lektor' ? '' : 'lektor'))} aria-label={item.audio ? 'Lektor — nagranie' : 'Lektor — czytaj na głos'}><Headphones /><span className="rd-btn-label">Lektor</span></button>}
           {hasSrc && <button type="button" className="rd-btn" onClick={openSource} aria-label="Źródło — skan oryginału w miejscu, które czytasz"><FileText /><span className="rd-btn-label">Źródło</span></button>}
           <button type="button" className="rd-btn" aria-expanded={panel === 'aa'} onClick={() => setPanel(p => (p === 'aa' ? '' : 'aa'))} aria-label="Wielkość tekstu"><Type /><span className="rd-btn-label">Tekst</span></button>
           <button type="button" className="rd-btn" onClick={() => setL(layout === 'gazeta' ? 'czytanie' : 'gazeta')}
@@ -378,7 +463,13 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
             ))}
           </ol>
         </div>
-        <div className="rd-pop" hidden={panel !== 'lektor'}>
+        {/* Jest nagranie (np. ElevenLabs) → lektorem jest NAGRANIE, bez syntezy przeglądarki (Bartek 02.12: „dwie możliwości — lektor i mp3”) */}
+        {item.audio && (
+          <div className="rd-pop" hidden={panel !== 'lektor'}>
+            <AudioPlayer src={item.audio} storageKey={item.id} title={item.title} artist={item.author} artwork={item.cover} onTime={onAudio} control={audioCtl} />
+          </div>
+        )}
+        <div className="rd-pop" hidden={panel !== 'lektor' || !!item.audio}>
           <div className="rd-say-row">
             {speaking === 'play'
               ? <button type="button" className="rd-btn rd-btn-main" onClick={pause}><Pause />Pauza</button>
@@ -408,7 +499,8 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
         </div>
       </div>
 
-      <div className="rd-scroll" ref={scrollRef} onPointerDown={() => setPanel(p => (p === 'szukaj' ? p : ''))}>
+      <div className="rd-scroll" ref={scrollRef} onPointerUp={onTapUp} onPointerCancel={() => { tapDown.current = null; }}
+        onPointerDown={e => { onTapDown(e); setPanel(p => (p === 'szukaj' ? p : '')); }}>
         {resume > 0 && (
           <div className="rd-resume" role="status">
             <span>Ostatnio przeczytane: {Math.round(resume * 100)}%.</span>
