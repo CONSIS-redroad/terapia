@@ -11,6 +11,8 @@ import { Avatar } from './ProfilePanel';
 import { LessonCard } from './LessonCard';
 import { ProgramSection } from './ProgramSection';
 import { fmtSize, MAX_USER_TOTAL } from '../services/files';
+import { displayLogin } from '../services/phone';
+import { KodGrupyAdmin } from './KodGrupyAdmin';
 
 const card = 'rounded-xl bg-surf border border-line';
 
@@ -229,6 +231,11 @@ export const MembersPanel: React.FC<{
         <p className="mt-1.5 text-xs text-mut">Darmowe konto Supabase grupy = 1 GB. Limit 40 MB na osobę × do 20 osób = maks. 800 MB.</p>
       </div>
 
+      <details open className="space-y-2">
+        <summary className="text-xs uppercase tracking-widest text-mut font-semibold cursor-pointer">Wejście numerem telefonu i kodem</summary>
+        <div className="mt-2"><KodGrupyAdmin /></div>
+      </details>
+
       <div>
         <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-warn font-semibold">
           <Clock className="w-3.5 h-3.5" /> Czekają na wpuszczenie ({pending.length})
@@ -238,7 +245,8 @@ export const MembersPanel: React.FC<{
           {pending.map(m => (
             <li key={m.id} className={`${card} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2`}>
               <span className="flex-1 min-w-[10rem] text-sm text-fg">{m.name}
-                <span className="block text-xs text-mut2">{m.email ? `${m.email} · ` : ''}zgłoszenie {m.joinedAt ? fmtRelative(m.joinedAt) : ''}</span>
+                <span className="block text-xs text-mut2 break-all">{m.email ? `${displayLogin(m.email)} · ` : ''}zgłoszenie {m.joinedAt ? fmtRelative(m.joinedAt) : ''}</span>
+                {m.contactEmail && <span className="block text-xs text-mut2 break-all">kontakt: {m.contactEmail}</span>}
                 {takenBy(m) && <span className="block text-xs text-warn">W grupie jest już „{takenBy(m)!.name}” — nadaj rozróżnienie przed wpuszczeniem.</span>}
               </span>
               {onRename && <button onClick={() => rename(m)} className="flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-surf text-fg2 border border-line hover:bg-surf2 cursor-pointer"><Pencil className="w-3.5 h-3.5" />Imię</button>}
@@ -276,7 +284,8 @@ export const MembersPanel: React.FC<{
                 {m.name}
                 {m.role === 'therapist' && <span className="ml-1.5 text-xs text-acc">prowadząca</span>}
                 {m.id === selfId && <span className="ml-1.5 text-xs text-mut2">(Ty)</span>}
-                {m.email && <span className="block text-xs text-mut2 truncate">{m.email}</span>}
+                {m.email && <span className="block text-xs text-mut2 truncate">{displayLogin(m.email)}{m.contactEmail ? ` · kontakt: ${m.contactEmail}` : ''}</span>}
+                {m.decidedBy === 'kod grupy' && <span className="block text-xs text-acc">wszedł(-ła) kodem grupy</span>}
                 <span className="mt-1 flex items-center gap-2">
                   <span className="w-24 h-1.5 rounded-full bg-surf2 overflow-hidden"><span className={`block h-full ${(usage[m.id] ?? 0) > MAX_USER_TOTAL * 0.8 ? 'bg-amber-400' : 'bg-sky-400'}`} style={{ width: `${Math.min(100, ((usage[m.id] ?? 0) / MAX_USER_TOTAL) * 100)}%` }} /></span>
                   <span className="text-xs text-mut">pliki {fmtSize(usage[m.id] ?? 0)} / 40 MB</span>
