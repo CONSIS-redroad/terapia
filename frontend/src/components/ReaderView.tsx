@@ -256,8 +256,9 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     if (i !== audioIdx.current) { audioIdx.current = i; mark(i); if (a.playing) follow(i); }
   };
   // Stuknięcia w tekst, gdy lektor jest w użyciu (gra, pauza albo otwarty panel) — Bartek 03.12:
-  //   JEDNO stuknięcie = pauza / wznów, DWA szybkie stuknięcia w akapit = lektor od tego akapitu.
-  // Działa dla nagrania i dla głosu telefonu. Gdy lektor nie jest w użyciu, stuknięcia nic nie robią (zwykłe czytanie).
+  //   JEDNO stuknięcie = pauza / wznów, DWA szybkie stuknięcia w akapit = lektor od tego akapitu
+  //   — dwa stuknięcia działają też w zwykłym czytaniu, bez włączonego lektora (Bartek 03.12 18:47).
+  // Działa dla nagrania i dla głosu telefonu. Gdy lektor nie jest w użyciu, pojedyncze stuknięcie nic nie robi.
   const speakingRef = useRef(speaking); speakingRef.current = speaking;
   const lastTap = useRef<{ at: number; timer: number } | null>(null);
   const lektorActive = (): boolean => {
@@ -276,7 +277,8 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     if (nagranie) {
       const ctl = audioCtl.current;
       const st = audioStarts(audioDur.current);
-      if (!ctl || !st.length) return;
+      if (!ctl) return;
+      if (!st.length) { audioOn.current = true; ctl.play(); return; }   // długość nagrania jeszcze nieznana — graj od bieżącego miejsca
       const next = st.slice(i + 1).find(x => x > st[i]);
       audioOn.current = true; audioIdx.current = blockAt(st, st[i]); mark(audioIdx.current);
       ctl.seek(st[i] + Math.min(0.05, next !== undefined ? (next - st[i]) / 2 : 0.05));   // odrobina w głąb bloku — dekoder zaokrągla czas
@@ -292,9 +294,8 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, a, input, select, figure, .rd-resume')) return;   // obraz = powiększenie jak dotąd
-    if (!lektorActive()) return;
     const el = t.closest<HTMLElement>('[data-say]');
-    if (el) tapDown.current = { el, x: e.clientX, y: e.clientY, at: Date.now(), playing: false, panel };
+    if (el) tapDown.current = { el, x: e.clientX, y: e.clientY, at: Date.now(), playing: lektorActive(), panel };   // playing = lektor w użyciu w chwili stuknięcia
   };
   const onTapUp = (e: React.PointerEvent) => {
     const d = tapDown.current;
@@ -309,7 +310,7 @@ export const ReaderView: React.FC<{ item: ArchiveItem; onClose: () => void }> = 
       startAt(d.el);
       return;
     }
-    const timer = window.setTimeout(() => { lastTap.current = null; togglePause(); }, DOUBLE_TAP_MS);
+    const timer = window.setTimeout(() => { lastTap.current = null; if (d.playing) togglePause(); }, DOUBLE_TAP_MS);   // bez lektora pojedyncze stuknięcie nic nie robi
     lastTap.current = { at: now, timer };
   };
   const wybierz = (z: 'nagranie' | 'glos') => {
