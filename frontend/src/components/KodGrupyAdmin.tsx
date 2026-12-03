@@ -169,6 +169,16 @@ export const KodGrupyAdmin: React.FC = () => {
     }, `Numer ${formatPhone(n.phone)} odblokowany — może wejść kodem.`);
   };
 
+  // D049 / adwersarz 03.12 F2: osoba zablokowana z kontem Google / e-mail (numer nieprzypięty) — zablokuj też jej numer
+  const zablokuj = (n: Numer) => {
+    if (!confirm(`Zablokować numer ${formatPhone(n.phone)}? Nikt nie wejdzie nim PIN-em, dopóki go nie odblokujesz.`)) return;
+    void run(async () => {
+      if (!live) { setNumery(l => l.map(x => (x.phone === n.phone ? { ...x, zablokowany: true } : x))); return null; }
+      const r = await supabase!.from('phone_invites').update({ zablokowany: true }).eq('phone', n.phone);
+      return r.error?.message ?? null;
+    }, `Numer ${formatPhone(n.phone)} zablokowany.`);
+  };
+
   if (brak0017) return <p className={`${box} text-sm text-mut`}>Wejście numerem i kodem czeka na migrację bazy 0017.</p>;
 
   const st = !stan?.ustawiony ? 'Kod nie jest ustawiony.'
@@ -210,6 +220,7 @@ export const KodGrupyAdmin: React.FC = () => {
                   {n.zablokowany ? 'zablokowany (osoba zablokowana albo usunięta)' : n.used_by ? `${osoby.find(o => o.id === n.used_by)?.name ?? 'konto'} · od ${fmtDateTime(n.used_at)}` : 'jeszcze nie weszła/wszedł'}</span>
               </span>
               {n.zablokowany && <button type="button" className={ghost} onClick={() => odblokuj(n)} disabled={busy}>Odblokuj</button>}
+              {!n.used_by && !n.zablokowany && <button type="button" className={ghost} onClick={() => zablokuj(n)} disabled={busy}>Zablokuj</button>}
               {!n.used_by && !n.zablokowany && osoby.some(o => !o.telefon) && (
                 <select className={`${inp} max-w-[11rem] text-sm`} value="" aria-label={`Przypisz ${formatPhone(n.phone)} do osoby z kontem`}
                   onChange={e => { if (e.target.value) przypisz(n, e.target.value); }} disabled={busy}>

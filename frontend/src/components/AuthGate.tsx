@@ -17,7 +17,7 @@ import { RULES_VERSION } from '../demo/rules';
 import {
   classifyLogin, joinMessage, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail, type JoinResult,
 } from '../services/phone';
-import { Onboarding } from './Onboarding';
+import { IMIE_RE, Onboarding } from './Onboarding';
 import { CrisisBox } from './RulesPanel';
 import { Wallpaper } from './Wallpaper';
 import type { UiPrefs } from '../hooks/useUiSync';
@@ -188,9 +188,10 @@ function LoginForm({ api, loginId, setLoginId, onFirst, onSignup }: {
     if (intent.kind === 'error') { setErr(intent.error); return; }
     // numer + 5 cyfr = pierwsze logowanie: dalej ustawienie WŁASNEGO hasła; kod idzie tylko do dolacz_kodem
     if (intent.kind === 'first') {
+      // adwersarz 03.12 (pkt 7): PIN NIE w polu hasła — menedżer haseł mógłby zapisać „numer + PIN”; PIN tylko w „Dla orłów”
       const pole = (e.currentTarget as HTMLFormElement).elements.namedItem('password');
-      if (pole instanceof HTMLInputElement) pole.value = '';   // od razu w DOM, zanim menedżer haseł odczyta pole (ADW-6)
-      setPass(''); onFirst({ tel: intent.phone.slice(2), kod: intent.code }); return; }
+      if (pole instanceof HTMLInputElement) pole.value = '';
+      setPass(''); setErr('To wygląda na PIN z grupy — wpisz go w „Załóż konto” → „Dla orłów”. Tutaj podaj swoje hasło.'); return; }
     setBusy(true);
     const r = await api.signIn(intent.email, pass);
     setBusy(false);
@@ -381,6 +382,7 @@ function NameTakenScreen({ taken, onSubmit, onSignOut }: { taken: string; onSubm
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || same) { setErr('Wpisz inne imię niż to, które już jest w grupie.'); return; }
+    if (!IMIE_RE.test(name.trim())) { setErr('Imię: tylko litery, spacja, kropka, apostrof lub myślnik.'); return; }
     setErr(''); setBusy(true);
     try { await onSubmit(name); } catch (x) { setErr(String((x as Error).message ?? x)); }
     setBusy(false);
@@ -503,10 +505,11 @@ const SupabaseGate: React.FC<{ children: React.ReactNode }> = ({ children }) => 
       if (up.error && /members_telefon_unique/.test(up.error.message)) { setNumerZajety(true); return; }
       if (up.error) throw new Error(up.error.message);
     } else if (name !== member.name) {
-      // zmiana imienia = prośba do admina (baza zapisuje ją w pending_name; grupa widzi stare imię do zatwierdzenia)
+      // zmiana imienia = prośba do admina (baza zapisuje ją w pending_name; grupa widzi stare imię do zatwierdzenia);
+      // osoba niewpuszczona ze ścieżki „Dla orłów” zmienia od razu (0018/0019) — wtedy bez komunikatu o zatwierdzeniu
       const up = await sb.from('members').update({ name }).eq('id', uid);
       if (up.error) throw new Error(up.error.message);
-      alert(`Zmiana imienia na „${name}” czeka na zatwierdzenie prowadzącej. Do tego czasu grupa widzi „${member.name}”.`);
+      if (member.status === 'approved') alert(`Zmiana imienia na „${name}” czeka na zatwierdzenie prowadzącej. Do tego czasu grupa widzi „${member.name}”.`);
     }
     const c = await sb.from('consents').upsert({ member_id: uid, rules_version: RULES_VERSION }, { onConflict: 'member_id,rules_version', ignoreDuplicates: true });
     if (c.error) throw new Error(c.error.message);
@@ -642,7 +645,7 @@ const DemoEntry: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return (
     <LoginScreen api={api} banner={
       <div className="mt-3 rounded-2xl border border-sky-400/30 bg-sky-500/10 p-3 text-sm text-fg2" data-testid="podglad">
-        <p><strong>Podgląd:</strong> pierwsze logowanie = dowolny numer (9 cyfr) i kod {DEMO_KOD} w polu hasła. Konta żyją tylko w tej karcie,
+        <p><strong>Podgląd:</strong> „Załóż konto” → „Dla orłów”: dowolny numer (9 cyfr) i PIN {DEMO_KOD}. Konta żyją tylko w tej karcie,
           nic nie jest zapisywane.</p>
         <button type="button" className="tap mt-1 underline cursor-pointer" onClick={() => { demoKonta.clear(); signOut(); try { sessionStorage.removeItem(DEMO_IN_KEY); } catch { /* */ } rerender(n => n + 1); }}>
           Zacznij od nowa
