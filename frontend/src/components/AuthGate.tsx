@@ -1,8 +1,9 @@
 // PATH: src/components/AuthGate.tsx | REQ-ID: TERAPIA-AUTH-01
 // FAZA 2: wejście do grupy. Kolejność: logowanie → imię + zgoda na zasady (wersjonowana) → „czekasz na akceptację”
 // (admin wpuszcza; konto telefoniczne z numerem z listy + dobry kod grupy wchodzi samo — D044, migracja 0017) → aplikacja.
-// Ekran logowania (prowadzący 02.12 18:40): GÓRA „Zaloguj się” (telefon albo e-mail + hasło), pod spodem „Pierwsze logowanie —
-// mam kod od prowadzącej”, NIŻEJ „Logowanie dla orłów” (Google, konto e-mailem, link dla prowadzącej).
+// Ekran logowania (prowadzący 03.12 22:22): 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → wybór:
+// rejestracja e-mailem (czeka na wpuszczenie) albo „Dla orłów” — numer telefonu + PIN podany na grupie (D044).
+// Link logowania na e-mail usunięty z ekranu (prowadzący: „co to jest”).
 // Formularze pod menedżer haseł telefonu (odcisk palca zamiast wpisywania): login `autocomplete="username"`, hasło
 // `current-password` / `new-password`, jeden <form> z prawdziwym submitem.
 // W demo bramka nic nie robi; PODGLĄD ekranu wejścia: `?podglad=wejscie` (zmyślony kod 12345, nic nie jest zapisywane).
@@ -64,7 +65,7 @@ const linkBtn = 'tap text-base text-fg2 underline cursor-pointer text-left';
  *  Nie trafia do localStorage ani logów; po przeładowaniu strony osoba wpisze go jeszcze raz na ekranie czekania. */
 let kodDoWyslania: string | null = null;
 
-const HINT_STARE_KONTO = 'Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Logowanie dla orłów / e-mail).';
+const HINT_STARE_KONTO = 'Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Google / e-mail).';
 const PASSWORD_HINT = 'Telefon zaproponuje zapamiętanie hasła — potem logujesz się odciskiem palca.';
 
 // Ekrany wejścia (logowanie, czekanie) na tej samej tapecie co aplikacja — motyw wybrany w Ustawieniach.
@@ -89,8 +90,8 @@ interface EntryApi {
 }
 
 const human = (m: string, phone = false) =>
-  /invalid login credentials/i.test(m) ? 'Nie ma takiego konta albo złe hasło.' + (phone ? ' Pierwsze logowanie? Wpisz numer i kod od prowadzącej.' : '')
-    : /already registered|already exists/i.test(m) ? (phone ? 'To konto już jest — zaloguj się swoim hasłem. Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Logowanie dla orłów / e-mail).' : 'To konto już istnieje — zaloguj się hasłem.')
+  /invalid login credentials/i.test(m) ? 'Nie ma takiego konta albo złe hasło.' + (phone ? ' Nie masz jeszcze konta? „Załóż konto” → „Dla orłów”.' : '')
+    : /already registered|already exists/i.test(m) ? (phone ? 'To konto już jest — zaloguj się swoim hasłem. Jeśli logowałeś(-aś) się wcześniej przez Google albo e-mail — użyj tego samego sposobu (Google / e-mail).' : 'To konto już istnieje — zaloguj się hasłem.')
       : /at least|password should|weak/i.test(m) ? 'Hasło musi mieć co najmniej 8 znaków.'
         : /rate|limit|seconds/i.test(m) ? 'Za dużo prób w krótkim czasie — spróbuj za kilka minut.'
           : /signup.*disabled|signups not allowed/i.test(m) ? 'Zakładanie kont jest wyłączone — napisz do prowadzącej.'
@@ -123,7 +124,7 @@ function supabaseEntryApi(): EntryApi {
   };
 }
 
-type View = 'login' | 'first' | 'email-signup' | 'link';
+type View = 'login' | 'signup' | 'first' | 'email-signup';
 
 function LoginScreen({ api, banner }: { api: EntryApi; banner?: React.ReactNode }) {
   const [view, setView] = useState<View>('login');
@@ -137,21 +138,23 @@ function LoginScreen({ api, banner }: { api: EntryApi; banner?: React.ReactNode 
         {banner}
         {/* ADW-6: formularz logowania NIE znika po „numer + kod” (tylko się chowa, pole hasła wyczyszczone) — menedżer haseł
             proponuje zapis, gdy wysłany formularz znika; zapisze dopiero prawdziwe hasło z kroku „Ustal swoje hasło” (new-password) */}
+        {view === 'login' && api.googleEnabled && <div className="mt-5"><GoogleButton api={api} /></div>}
         <div hidden={view !== 'login'}>
-          <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={f => { setFirst(f ?? null); go('first'); }} />
+          <LoginForm api={api} loginId={loginId} setLoginId={setLoginId} onFirst={f => { setFirst(f ?? null); go('first'); }} onSignup={() => go('signup')} />
         </div>
         {view === 'first' && <FirstLogin key={first ? 'z-formularza' : 'osobno'} api={api} initial={first}
-          onBack={() => { setFirst(null); go('login'); }} onExists={id => { setLoginId(id); setFirst(null); go('login'); }} />}
-        {view === 'email-signup' && <EmailSignup api={api} onBack={() => go('login')} />}
-        {view === 'link' && <LinkForm api={api} onBack={() => go('login')} />}
-        {view === 'login' && (
-          <section aria-labelledby="orly" className="mt-6 border-t border-line pt-4">
-            <h2 id="orly" className="text-sm font-semibold uppercase tracking-widest text-mut">Logowanie dla orłów</h2>
-            <div className="mt-3 flex flex-col gap-2">
-              {api.googleEnabled && <GoogleButton api={api} />}
-              <button type="button" className={linkBtn} onClick={() => go('email-signup')}>Załóż konto e-mailem</button>
-              <button type="button" className={linkBtn} onClick={() => go('link')}>Link na e-mail (dla prowadzącej)</button>
-            </div>
+          onBack={() => { const z = first; setFirst(null); go(z ? 'login' : 'signup'); }} onExists={id => { setLoginId(id); setFirst(null); go('login'); }} />}
+        {view === 'email-signup' && <EmailSignup api={api} onBack={() => go('signup')} />}
+        {view === 'signup' && (
+          <section aria-labelledby="zaloz" className="mt-5 flex flex-col gap-3">
+            <h2 id="zaloz" className="text-xl font-bold">Załóż konto</h2>
+            <button type="button" className={btnGhost} onClick={() => go('email-signup')}>
+              <Mail className="w-5 h-5 shrink-0" /><span className="text-left">Rejestracja e-mailem<br /><small className="font-normal text-mut">prowadząca musi Cię wpuścić</small></span>
+            </button>
+            <button type="button" className={btnGhost} onClick={() => { setFirst(null); go('first'); }}>
+              <KeyRound className="w-5 h-5 shrink-0" /><span className="text-left">Dla orłów<br /><small className="font-normal text-mut">numer telefonu + PIN podany na grupie</small></span>
+            </button>
+            <button type="button" className={linkBtn} onClick={() => go('login')}><ArrowLeft className="inline w-4 h-4 mr-1" />Wróć do logowania</button>
           </section>
         )}
         <p className="mt-5 text-sm text-mut">Grupa zobaczy tylko Twoje imię. Numer telefonu i e-mail widzi wyłącznie prowadząca.</p>
@@ -172,8 +175,8 @@ function GoogleButton({ api }: { api: EntryApi }) {
   );
 }
 
-function LoginForm({ api, loginId, setLoginId, onFirst }: {
-  api: EntryApi; loginId: string; setLoginId: (v: string) => void; onFirst: (f?: { tel: string; kod: string }) => void;
+function LoginForm({ api, loginId, setLoginId, onFirst, onSignup }: {
+  api: EntryApi; loginId: string; setLoginId: (v: string) => void; onFirst: (f?: { tel: string; kod: string }) => void; onSignup: () => void;
 }) {
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
@@ -197,10 +200,10 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: {
     <>
       <form onSubmit={submit} className="mt-5 flex flex-col gap-3" aria-labelledby="zaloguj">
         <h2 id="zaloguj" className="text-xl font-bold">Zaloguj się</h2>
-        <label className={label} htmlFor="login-id">Telefon lub e-mail</label>
+        <label className={label} htmlFor="login-id">E-mail (albo telefon)</label>
         <input id="login-id" name="username" type="text" required autoComplete="username" autoCapitalize="none" spellCheck={false}
-          value={loginId} onChange={e => setLoginId(e.target.value)} className={input} placeholder="telefon (9 cyfr) albo e-mail" />
-        <label className={label} htmlFor="login-pass">Hasło — przy pierwszym logowaniu wpisz kod od prowadzącej</label>
+          value={loginId} onChange={e => setLoginId(e.target.value)} className={input} placeholder="e-mail albo telefon (9 cyfr)" />
+        <label className={label} htmlFor="login-pass">Hasło</label>
         <input id="login-pass" name="password" type="password" required autoComplete="current-password"
           value={pass} onChange={e => setPass(e.target.value)} className={input} />
         <button type="submit" className={btnPrimary} disabled={busy || !loginId.trim() || !pass}>
@@ -209,8 +212,8 @@ function LoginForm({ api, loginId, setLoginId, onFirst }: {
         <p className="text-sm text-mut">{PASSWORD_HINT}</p>
         {err && <p role="alert" className="text-sm text-warn">{err}</p>}
       </form>
-      <button type="button" className={`${btnGhost} mt-4`} onClick={() => onFirst()}>
-        <KeyRound className="w-5 h-5 shrink-0" />Pierwsze logowanie — mam kod od prowadzącej
+      <button type="button" className={`${btnGhost} mt-4`} onClick={() => onSignup()}>
+        <KeyRound className="w-5 h-5 shrink-0" />Załóż konto
       </button>
     </>
   );
@@ -235,7 +238,7 @@ function FirstLogin({ api, initial, onBack, onExists }: {
     e.preventDefault();
     setErr('');
     if (!norm) { setErr('Wpisz swój numer telefonu — 9 cyfr.'); return; }
-    if (!code) { setErr('Kod grupy to 5 cyfr — dostajesz go od prowadzącej.'); return; }
+    if (!code) { setErr('PIN to 5 cyfr — podany na grupie.'); return; }
     setStep(2);
   };
   const create = async (e: React.FormEvent) => {
@@ -256,17 +259,17 @@ function FirstLogin({ api, initial, onBack, onExists }: {
 
   if (step === 1) return (
     <form onSubmit={next} className="mt-5 flex flex-col gap-3" aria-labelledby="pierwsze">
-      <h2 id="pierwsze" className="text-xl font-bold">Pierwsze logowanie</h2>
-      <p className="text-base text-fg2">Wpisz swój numer telefonu i kod grupy od prowadzącej. Kod działa tylko przez kilka dni.</p>
+      <h2 id="pierwsze" className="text-xl font-bold">Dla orłów — numer i PIN</h2>
+      <p className="text-base text-fg2">Wpisz swój numer telefonu i PIN podany na grupie. PIN działa tylko przez kilka dni.</p>
       <label className={label} htmlFor="first-tel">Numer telefonu</label>
       <input id="first-tel" name="username" type="tel" inputMode="tel" required autoComplete="username"
         value={tel} onChange={e => setTel(e.target.value)} className={input} placeholder="numer telefonu (9 cyfr)" />
-      <label className={label} htmlFor="first-code">Kod grupy (5 cyfr)</label>
+      <label className={label} htmlFor="first-code">PIN z grupy (5 cyfr)</label>
       <input id="first-code" name="kod-grupy" type="text" inputMode="numeric" required autoComplete="one-time-code" maxLength={7} pattern="[0-9 ]*"
         value={kod} onChange={e => setKod(e.target.value)} className={`${input} tracking-[0.3em]`} />
       <button type="submit" className={btnPrimary}>Dalej</button>
       {err && <p role="alert" className="text-sm text-warn">{err}</p>}
-      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wróć do logowania</button>
+      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wstecz</button>
     </form>
   );
 
@@ -275,7 +278,7 @@ function FirstLogin({ api, initial, onBack, onExists }: {
       <h2 id="haslo" className="text-xl font-bold">Ustal swoje hasło</h2>
       {/* menedżer haseł zapisze hasło pod numerem telefonu */}
       <input type="text" name="username" autoComplete="username" value={norm!.slice(2)} readOnly hidden />
-      <p className="text-base text-fg2">Numer: <strong>{norm!.slice(2).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}</strong>. Tym numerem i hasłem będziesz się logować. Kod od prowadzącej sprawdzimy za chwilę — to nie jest Twoje hasło.</p>
+      <p className="text-base text-fg2">Numer: <strong>{norm!.slice(2).replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3')}</strong>. Tym numerem i hasłem będziesz się logować. PIN z grupy sprawdzimy za chwilę — to nie jest Twoje hasło.</p>
       <label className={label} htmlFor="first-pass">Hasło (co najmniej 8 znaków)</label>
       <input id="first-pass" name="new-password" type="password" required minLength={8} autoComplete="new-password"
         value={pass} onChange={e => setPass(e.target.value)} className={input} />
@@ -307,7 +310,7 @@ function EmailSignup({ api, onBack }: { api: EntryApi; onBack: () => void }) {
   };
   return (
     <form onSubmit={submit} className="mt-5 flex flex-col gap-3" aria-labelledby="konto-email">
-      <h2 id="konto-email" className="text-xl font-bold">Załóż konto e-mailem</h2>
+      <h2 id="konto-email" className="text-xl font-bold">Rejestracja e-mailem</h2>
       <label className={label} htmlFor="signup-email">Adres e-mail</label>
       <input id="signup-email" name="username" type="email" required autoComplete="username" inputMode="email" value={email} onChange={e => setEmail(e.target.value)}
         className={input} placeholder="imie@przyklad.pl" />
@@ -316,7 +319,7 @@ function EmailSignup({ api, onBack }: { api: EntryApi; onBack: () => void }) {
       <button type="submit" className={btnPrimary} disabled={busy || !email.includes('@') || pass.length < 8}><Mail className="w-5 h-5" />{busy ? 'Chwila…' : 'Załóż konto'}</button>
       <p className="text-sm text-mut">Po założeniu konta prowadząca musi Cię wpuścić. Przypomnienie hasła mailem nie działa — zapamiętaj je.</p>
       {err && <p role="alert" className="text-sm text-warn">{err}</p>}
-      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wróć do logowania</button>
+      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wstecz</button>
     </form>
   );
 }
@@ -345,7 +348,7 @@ function LinkForm({ api, onBack }: { api: EntryApi; onBack: () => void }) {
       <input id="link-email" type="email" required autoComplete="email" inputMode="email" value={email} onChange={e => setEmail(e.target.value)} className={input} />
       <button type="submit" className={btnPrimary} disabled={!email.includes('@')}><Mail className="w-5 h-5" />Wyślij link</button>
       {err && <p role="alert" className="text-sm text-warn">{err}</p>}
-      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wróć do logowania</button>
+      <button type="button" className={linkBtn} onClick={onBack}><ArrowLeft className="inline w-4 h-4 mr-1" />Wstecz</button>
     </form>
   );
 }
