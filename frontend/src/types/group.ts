@@ -93,6 +93,8 @@ export interface Material {
   addedAt: string;
   meetingId?: string; // brak = materiał luźny
   note?: string;
+  /** Miniatura (data URL JPEG z bazy, migracja 0020) — podgląd w Mediach bez obcych serwerów. */
+  thumb?: string;
 }
 
 export interface Announcement {
