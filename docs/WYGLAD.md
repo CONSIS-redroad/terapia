@@ -5,6 +5,8 @@ Po zmianie: `npx tsc --noEmit` i `npm run build` w katalogu `frontend/`, potem w
 
 Domyślny motyw grupy w fazie 1 ustawi `group.yml` (`wyglad.motyw_domyslny`, zob. [`KONFIGURACJA.md`](KONFIGURACJA.md)).
 Do tego czasu domyślny motyw ustawia `DEFAULT_THEME_ID` w `frontend/src/themes/index.ts`.
+Dziś domyślny = `sakura` („Wiśnia na śniegu”). Wybór uczestnika żyje w `members.ui.wallpaper` (rzadki zapis, tylko zmienione pola);
+`{}` = domyślny. Układ paneli: `types/panelLayout.ts` (telefon) + `hooks/usePanelLayout.ts` (PC: Archiwum nad Mediami, rozwinięte — D053).
 
 ## 1. Motyw tapety
 
