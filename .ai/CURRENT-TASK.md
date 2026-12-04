@@ -1,6 +1,6 @@
-# Current Task — stan na 03.12.2026
+# Current Task — stan na 04.12.2026
 
-> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D048; D042, D043, D045 leżą na gałęziach niewydanych) i koniec `.ai/CHANGELOG.md`.
+> Najpierw przeczytaj ten plik, potem `.ai/DECISIONS.md` (D001–D053; D042, D043, D045 leżą na gałęziach niewydanych) i koniec `.ai/CHANGELOG.md`.
 > Treści grupy (imiona, notatki, zdjęcia tablicy, skany, PDF z zajęć) NIGDY w repo — leżą w Supabase grupy;
 > pliki robocze od prowadzącego trzymaj w `prywatne/` (w `.gitignore`).
 
@@ -17,8 +17,14 @@ Wszystkie odcięte od starszego main (0.15.0) — przed scaleniem rebase na main
 
 ## Co działa na żywo
 
-- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.2**
-  (sprawdzenie: `…/terapia/grupa/version.json`). Demo bez bazy: `…/terapia/`.
+- **Wersja grupy:** https://consis-redroad.github.io/terapia/grupa/ — wersja **0.17.7** (04.12)
+  (sprawdzenie: `…/terapia/grupa/version.json`; ta sama wersja widnieje na dole ekranu logowania). Demo bez bazy: `…/terapia/`.
+- **Aktualność (D052, 0.17.6):** strażnik wersji w `main.tsx` (poza bramką logowania) — każdy ekran, też logowanie,
+  porównuje build z `version.json` i sam się przeładowuje. Przeglądarki ze starym SW potrzebują jednego ręcznego odświeżenia.
+- **Media (D050–D051, 0.17.4–0.17.5):** miniatury, czytelne tytuły, chip „Zajęcia N · data”, kontekst z WhatsAppa
+  (kto, kiedy, co napisał + „Komentarze w grupie (N)”) — 22 z 25 materiałów.
+- **Układ (D053, 0.17.7):** na PC Archiwum nad Mediami i rozwinięte; telefon bez zmian. Motyw domyślny „Wiśnia na śniegu”
+  (u prowadzącego 04.12 wyczyszczony zapisany wybór „Deszcz”).
 - **Supabase grupy:** projekt `saxrwnubdylaicnliwyc` (UE). Migracje `supabase/migrations/0001–0015`, `0017`–`0021` (0016 = gałąź `szyfrowanie-bez-pin`, niewgrana).
 - **Ekran logowania (D048, od 0.17.1):** 1) Google, 2) e-mail (albo telefon) + hasło, 3) „Załóż konto” → „Rejestracja
   e-mailem” (czeka na wpuszczenie) albo „Dla orłów” (numer z listy `phone_invites` + PIN podany na grupie, D044 — PIN ważny
@@ -211,6 +217,11 @@ zaproszeniem z hasłem = 0, konta z hasłem na zaproszony adres = 0).
 - Każda zmiana na żywo dopiero po adwersarzu (wyjątek: prowadzący mówi wprost „wrzucaj”).
 
 ## Otwarte
+
+0. **Przed wt. 08.12:** prowadzący ustawia PIN w panelu Admin (Kod grupy) i wysyła wiadomość na WhatsApp (treść dało okno AI 04.12:
+   link, „Załóż konto” → „Dla orłów”, numer + PIN, potem numer + hasło; lektor w Archiwum; kontekst w Mediach).
+   Sprawdzić limity Supabase Auth (rejestracje naraz). Janka: po wejściu telefonem prowadzący potwierdza → `admins.email` na adres tel.
+   `frontend/tests/flow_wejscie.py` nieaktualny względem układu D048. Miniatury PDF (1. strona) — do zrobienia.
 
 1. Karta 00b345f1 — audyt bezpieczeństwa TERAPII i Dzienniczka (wspólny origin `consis-redroad.github.io`,
    SSO, RLS/Storage/RPC, CSP). Raport → `_audit_drift/plany` w workspace RedRoad.
