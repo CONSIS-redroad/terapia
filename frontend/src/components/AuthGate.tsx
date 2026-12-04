@@ -18,6 +18,7 @@ import {
   classifyLogin, joinMessage, normalizeGroupCode, normalizePhonePL, phoneEmail, phoneFromEmail, type JoinResult,
 } from '../services/phone';
 import { IMIE_RE, Onboarding } from './Onboarding';
+import { APP_VERSION } from '../services/appUpdate';
 import { CrisisBox } from './RulesPanel';
 import { Wallpaper } from './Wallpaper';
 import type { UiPrefs } from '../hooks/useUiSync';
@@ -76,6 +77,7 @@ const Screen: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     <div className="min-h-[100dvh] bg-bg relative overflow-x-clip text-fg">
       <Wallpaper settings={wall.settings} dark={dark} />
       <div className="relative z-10 min-h-[100dvh] flex items-center justify-center px-4 py-8">{children}</div>
+      <p className="absolute bottom-2 inset-x-0 z-10 text-center text-[11px] text-fg2">wersja {APP_VERSION}</p>
     </div>
   );
 };

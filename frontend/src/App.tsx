@@ -16,7 +16,7 @@ import { useLayout } from './hooks/useLayout';
 import { usePanelLayout } from './hooks/usePanelLayout';
 import { useGroup } from './hooks/useGroup';
 import { PanelContainer } from './components/PanelContainer';
-import { APP_BUILD, APP_VERSION, UpdateGuard } from './services/appUpdate';
+import { APP_BUILD, APP_VERSION } from './services/appUpdate';
 import { MeetingsPanel, MembersPanel } from './components/panels';
 import { ChatPanel } from './components/ChatPanel';
 import { RulesPanel } from './components/RulesPanel';
@@ -302,7 +302,6 @@ export default function App() {
           onWipeGroup={live && supabaseSource ? async (name: string) => { await supabaseSource!.wipeGroup(name); window.location.reload(); } : undefined}
         />
       )}
-      <UpdateGuard />
       {needOnboarding && !g.loading && <Onboarding initialName={profile.pseudonym} onDone={finishOnboarding} />}
     </div>
   );
