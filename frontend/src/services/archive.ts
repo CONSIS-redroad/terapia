@@ -95,21 +95,8 @@ export function extOf(name: string): string {
   return m ? m[1].toLowerCase() : '';
 }
 
-/** Identyfikator filmu YouTube z adresu (watch?v=, youtu.be/, shorts/, embed/) albo null. */
-export function youtubeId(url: string): string | null {
-  try {
-    const u = new URL(url);
-    const host = u.hostname.replace(/^www\.|^m\./, '');
-    if (host === 'youtu.be') return u.pathname.slice(1).split('/')[0] || null;
-    if (host.endsWith('youtube.com')) {
-      const v = u.searchParams.get('v');
-      if (v) return v;
-      const m = /^\/(?:shorts|embed|live)\/([\w-]{6,})/.exec(u.pathname);
-      return m ? m[1] : null;
-    }
-  } catch { /* zły adres */ }
-  return null;
-}
+/** Identyfikator filmu YouTube — jedna funkcja dla czytnika i czatu (services/links.ts). */
+export { youtubeId } from './links';
 
 type Sign = (path: unknown) => string;
 const noSign: Sign = () => '';

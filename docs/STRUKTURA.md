@@ -22,6 +22,7 @@ frontend/
     │   ├── LessonCard.tsx      karta zajęć: praca domowa → streszczenie + „Więcej” + zdjęcia → materiały; edycja admina; dueLabel()
     │   ├── HomeworkPanel.tsx   ekran „Prace”: lista według terminu, odhaczanie „zrobione”; używa App
     │   ├── ChatPanel.tsx       czat: odpowiedzi, reakcje, emotki, załączniki, moderacja, przypięte ogłoszenia; używa App
+    │   ├── MessageBody.tsx     treść wiadomości czatu: klikalne linki + karta filmu YouTube (miniatura, tytuł); używa ChatPanel
     │   ├── MediaLibrary.tsx    biblioteka mediów: szukanie, kategorie (CATEGORIES), powiązanie z zajęciami; używa App
     │   ├── RulesPanel.tsx      ekran „Zasady”: zasady, regulamin, numery kryzysowe (CrisisBox); używa App i Onboarding
     │   ├── Onboarding.tsx      pierwsze wejście: imię → zasady + regulamin → akceptacja; validateFirstName(); używa App i ProfilePanel
@@ -150,6 +151,7 @@ Szczegóły — nagłówek każdego pliku i `.ai/DECISIONS.md`.
 | `hooks/useLayout.ts` | UKŁAD: telefon / komputer (Bartek 11.10: „telefon nie może pozwalać na tryb komputerowy — w ustawieniach naszej apki |
 | `hooks/useUiSync.ts` | WYGLĄD PRZY PROFILU (Bartek 11.10): tryb jasny/ciemny i WYBRANE pola tapety leżą w bazie (members.ui), więc są te same |
 | `services/audioSync.ts` | Śledzenie nagrania lektora (D046): start każdego akapitu z proporcji znaków + pauz albo z `body.audio_sync`; czyste funkcje z testami |
+| `services/links.ts` | Linki w tekście czatu (`splitLinks`, tylko http/https) i filmy YouTube (`youtubeId` — 11 znaków, `youtubeThumb`, `youtubeLinks`); czysta logika z testem `tests/unit/links.test.ts` |
 | `services/archive.ts` | Archiwum „Powrót do przeszłości” (ETAP I): treści starej TERAPII — lektury do czytania, PDF-y z zajęć, nagranie lektora |
 | `services/notifications.ts` | Powiadomienia — faza 0 (demo bez serwera): ustawienia w localStorage + lokalne powiadomienia |
 | `services/readingSync.ts` | Miejsce czytania przy koncie (migracja 0015, Bartek 08.11): ten sam procent na telefonie i komputerze |

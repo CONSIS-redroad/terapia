@@ -5,6 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, BookOpen, Download, ExternalLink, File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Link2, Play, X } from 'lucide-react';
 import type { ArchiveFile, ArchiveImage, ArchiveItem } from '../services/archive';
 import { hasReadableText, sectionBlocks, youtubeId } from '../services/archive';
+import { youtubeThumb } from '../services/links';
 import { fmtSize } from '../services/files';
 import { AudioPlayer } from './AudioPlayer';
 import { ReaderView, readingProgress } from './ReaderView';
@@ -67,7 +68,7 @@ function LinkRow({ url, title, comment }: { url: string; title: string; comment?
         className="tap flex items-center gap-3 rounded-xl bg-surf border border-line px-3 py-2 hover:bg-surf2 min-w-0">
         {yt
           ? <span className="relative w-28 max-w-[40%] aspect-video rounded-lg overflow-hidden bg-surf2 shrink-0">
-              <img src={`https://i.ytimg.com/vi/${yt}/hqdefault.jpg`} alt="" className="w-full h-full object-cover" />
+              <img src={youtubeThumb(yt)} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
               <span className="absolute inset-0 flex items-center justify-center"><Play className="w-7 h-7 text-acc drop-shadow" /></span>
             </span>
           : <span className="w-10 h-10 rounded-lg bg-surf2 flex items-center justify-center shrink-0 text-acc"><Link2 className="w-5 h-5" /></span>}
