@@ -22,7 +22,7 @@ frontend/
     │   ├── LessonCard.tsx      karta zajęć: praca domowa → streszczenie + „Więcej” + zdjęcia → materiały; edycja admina; dueLabel()
     │   ├── HomeworkPanel.tsx   ekran „Prace”: lista według terminu, odhaczanie „zrobione”; używa App
     │   ├── ChatPanel.tsx       czat: odpowiedzi, reakcje, emotki, załączniki, moderacja, przypięte ogłoszenia; używa App
-    │   ├── MessageBody.tsx     treść wiadomości czatu: klikalne linki + karta filmu YouTube (miniatura, tytuł); używa ChatPanel
+    │   ├── MessageBody.tsx     treść wiadomości czatu: klikalne linki + karta filmu YouTube pozioma jak WhatsApp (miniatura, tytuł, domena; sam link = sama karta); używa ChatPanel
     │   ├── MediaLibrary.tsx    biblioteka mediów: szukanie, kategorie (CATEGORIES), powiązanie z zajęciami; używa App
     │   ├── RulesPanel.tsx      ekran „Zasady”: zasady, regulamin, numery kryzysowe (CrisisBox); używa App i Onboarding
     │   ├── Onboarding.tsx      pierwsze wejście: imię → zasady + regulamin → akceptacja; validateFirstName(); używa App i ProfilePanel
