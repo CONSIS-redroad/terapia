@@ -171,6 +171,14 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
     setText(''); setFile(null); setReplyTo(null); setErr(''); setEmojiOpen(false);
   };
 
+  // wysokość pola za treścią — także po wysłaniu i po wstawieniu emotki (wcześniej po wysłaniu zostawało wysokie, 11.12)
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (text) el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [text]);
+
   const addEmoji = (em: string) => {
     const el = inputRef.current;
     const pos = el?.selectionStart ?? text.length;
@@ -244,9 +252,10 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                 <div
                   onClick={e => { e.stopPropagation(); setActive(active === m.id ? null : m.id); }}
                   className={`max-w-full min-w-0 overflow-hidden rounded-2xl px-3.5 py-2 cursor-pointer transition-shadow ${mine ? 'bg-sky-500/20 border border-sky-400/25 rounded-br-md' : 'bg-surf border border-line rounded-bl-md'} ${flash === m.id ? 'ring-2 ring-amber-400' : ''}`}>
-                  <div className="text-xs text-mut mb-0.5">{!mine && a && inGroup
+                  {/* jak WhatsApp: imię tylko przy cudzych; czas na dole po prawej (prowadzący 11.12) */}
+                  {!mine && <div className="text-xs mb-0.5">{a && inGroup
                     ? <button onClick={e => { e.stopPropagation(); setSheet(a.id); }} className="inline-block py-3 -my-3 pr-2 font-semibold text-fg2 hover:underline cursor-pointer">{a.name}</button>
-                    : mine ? 'Ty' : nameOf(members, m.authorId)} · {fmtRelative(m.date)}</div>
+                    : <span className="font-semibold text-fg2">{nameOf(members, m.authorId)}</span>}</div>}
                   {quoted && (
                     <button onClick={e => { e.stopPropagation(); jumpTo(quoted.id); }}
                       className="mb-1.5 block w-full min-w-0 max-w-full overflow-hidden text-left border-l-4 border-sky-400/70 bg-black/5 rounded-md px-2 py-1 cursor-pointer">
@@ -268,6 +277,7 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                   {m.attachmentDeleted && <div className="mt-1 text-sm italic text-mut">🗑 Plik usunięty{m.attachmentDeleted === 'admin' ? ' przez prowadzącą' : ''}</div>}
                   {/* tekst renderowany jako tekst — nigdy jako HTML; linki klikalne, YouTube z miniaturą */}
                   {m.body && <MessageBody body={m.body} />}
+                  <div className="mt-0.5 -mb-0.5 text-right text-xs text-mut leading-4"><time dateTime={m.date}>{fmtRelative(m.date)}</time></div>
                 </div>
                 {reacts.length > 0 && (
                   <div className={`-mt-1.5 flex flex-wrap gap-1 ${mine ? 'justify-end pr-2' : 'pl-2'}`}>
@@ -302,7 +312,6 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                   </div>
                 )}
               </div>
-              {mine && <Avatar emoji={a?.emoji} color={a?.color} photo={a?.photo} size={30} />}
             </div>
           );
         })}
@@ -345,17 +354,20 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
             </div>
           </div>
         )}
+        {/* jak WhatsApp (prowadzący 11.12): emotki i spinacz W polu, pole jednoliniowe rośnie z treścią */}
         <form onSubmit={submit} className="flex items-end gap-1.5">
-          <button type="button" onClick={() => setEmojiOpen(v => !v)} aria-pressed={emojiOpen} className={`tap w-11 h-11 shrink-0 flex items-center justify-center rounded-full cursor-pointer ${emojiOpen ? 'text-acc bg-sky-500/15' : 'text-mut hover:bg-surf2'}`} aria-label="Emotki"><Smile className="w-5 h-5" /></button>
-          <button type="button" onClick={() => fileRef.current?.click()} className="tap w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-mut hover:bg-surf2 cursor-pointer" aria-label="Dołącz plik"><Paperclip className="w-5 h-5" /></button>
+          <div className="flex-1 min-w-0 flex items-end bg-surf border border-line rounded-3xl focus-within:border-sky-400/40">
+          <button type="button" onClick={() => setEmojiOpen(v => !v)} aria-pressed={emojiOpen} className={`tap w-11 h-11 shrink-0 flex items-center justify-center rounded-full cursor-pointer ${emojiOpen ? 'text-acc' : 'text-mut hover:text-fg'}`} aria-label="Emotki"><Smile className="w-5 h-5" /></button>
           <input ref={fileRef} type="file" accept={ACCEPT} hidden onChange={pickFile} />
           <textarea ref={inputRef} rows={1} value={text} maxLength={2000}
             onFocus={() => { if (fill) document.documentElement.classList.add('rr-typing'); }}
             onBlur={() => { if (fill) document.documentElement.classList.remove('rr-typing'); }}
-            onChange={e => { setText(e.target.value); e.target.style.height = 'auto'; e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`; }}
+            onChange={e => setText(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && window.matchMedia('(min-width: 1024px)').matches) { e.preventDefault(); submit(); } }}
             placeholder="Wiadomość" aria-label="Wiadomość do grupy"
-            className="flex-1 min-w-0 resize-none bg-surf border border-line rounded-3xl px-4 py-2.5 text-base text-fg placeholder:text-mut2 focus:outline-none focus:border-sky-400/40" />
+            className="flex-1 min-w-0 resize-none bg-transparent py-2.5 text-base leading-6 text-fg placeholder:text-mut2 focus:outline-none" />
+          <button type="button" onClick={() => fileRef.current?.click()} className="tap w-11 h-11 shrink-0 flex items-center justify-center rounded-full text-mut hover:text-fg cursor-pointer" aria-label="Dołącz plik"><Paperclip className="w-5 h-5" /></button>
+          </div>
           <button type="submit" disabled={!text.trim() && !file} className="tap w-11 h-11 shrink-0 flex items-center justify-center rounded-full bg-sky-500/30 text-acc border border-sky-400/40 disabled:opacity-30 cursor-pointer" aria-label="Wyślij"><Send className="w-5 h-5" /></button>
         </form>
         {/* Telefon (fill): bez paska limitu i dopisku demo — każda linia to mniej rozmowy (Bartek 11.10); limit pilnuje
