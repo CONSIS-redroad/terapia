@@ -4,7 +4,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CornerUpLeft, Download, File as FileIcon, FileText, Film, Image as ImageIcon, Music, Paperclip, Pin, Send, Smile, Trash2, Users, X } from 'lucide-react';
 import type { Announcement, Attachment, Member, Message } from '../types/group';
-import { fmtRelative } from '../services/format';
+import { dayKey, fmtDayLabel, fmtDayLong, fmtRelative, fmtTime } from '../services/format';
 import { ACCEPT, checkFile, compressImage, fmtSize, MAX_USER_TOTAL, toAttachment } from '../services/files';
 import { Avatar } from './ProfilePanel';
 import { MessageBody } from './MessageBody';
@@ -227,7 +227,11 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
 
       {/* wiadomości */}
       <div ref={listRef} data-rr-lista className={`relative ${fill ? 'flex-1 min-h-0' : 'h-[min(60dvh,560px)]'} overflow-y-auto overflow-x-hidden overscroll-y-contain px-3 py-3 space-y-2.5`} onClick={() => setActive(null)}>
-        {messages.map(m => {
+        {messages.map((m, i) => {
+          // separator dnia jak w WhatsAppie (prowadzący 11.12): Dzisiaj / Wczoraj / dzień tygodnia / data
+          const sep = i === 0 || dayKey(messages[i - 1].date) !== dayKey(m.date)
+            ? <div className="flex justify-center py-1" role="separator"><span className="px-3 py-1 rounded-full bg-head border border-line text-xs font-medium text-fg2 shadow-sm">{fmtDayLabel(m.date)}</span></div>
+            : null;
           const mine = m.authorId === currentUserId;
           const a = members.find(x => x.id === m.authorId);
           const inGroup = !!a && group.some(x => x.id === a.id);   // karta tylko dla osób z listy „Grupa”
@@ -236,15 +240,18 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
           const canDeleteFile = !!m.attachment && !m.attachmentDeleted && !m.deleted && (isAdmin || mine);
           if (m.deleted) {
             return (
-              <div key={m.id} id={`msg-${m.id}`} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+              <React.Fragment key={m.id}>{sep}
+              <div id={`msg-${m.id}`} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                 <div className="max-w-[82%] rounded-2xl px-3.5 py-2 border border-dashed border-line text-sm italic text-mut">
                   🚫 Wiadomość usunięta{m.deleted.by === 'admin' ? ' przez prowadzącą — niezgodna z zasadami grupy' : ' przez autora'}{m.deleted.reason ? ` (${m.deleted.reason})` : ''}
                 </div>
               </div>
+              </React.Fragment>
             );
           }
           return (
-            <div key={m.id} id={`msg-${m.id}`} className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
+            <React.Fragment key={m.id}>{sep}
+            <div id={`msg-${m.id}`} className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
               {!mine && (a && inGroup
                 ? <button onClick={e => { e.stopPropagation(); setSheet(a.id); }} className="shrink-0 rounded-full cursor-pointer p-[7px] -m-[7px]" aria-label={`Profil: ${a.name}`}><Avatar emoji={a.emoji} color={a.color} photo={a.photo} size={30} /></button>
                 : <Avatar emoji={a?.emoji} color={a?.color} photo={a?.photo} size={30} />)}
@@ -277,13 +284,13 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                   {m.attachmentDeleted && <div className="mt-1 text-sm italic text-mut">🗑 Plik usunięty{m.attachmentDeleted === 'admin' ? ' przez prowadzącą' : ''}</div>}
                   {/* tekst renderowany jako tekst — nigdy jako HTML; linki klikalne, YouTube z miniaturą */}
                   {m.body && <MessageBody body={m.body} />}
-                  <div className="mt-0.5 -mb-0.5 text-right text-xs text-mut leading-4"><time dateTime={m.date}>{fmtRelative(m.date)}</time></div>
+                  <div className="mt-0.5 -mb-0.5 text-right text-xs text-mut leading-4"><time dateTime={m.date} title={`${fmtDayLong(m.date)}, ${fmtTime(m.date)}`}>{fmtTime(m.date)}</time></div>
                 </div>
                 {reacts.length > 0 && (
                   <div className={`-mt-1.5 flex flex-wrap gap-1 ${mine ? 'justify-end pr-2' : 'pl-2'}`}>
                     {reacts.map(([em, ids]) => (
                       <button key={em} onClick={() => onReact(m.id, em)} title={ids.map(id => (id === currentUserId ? 'Ty' : nameOf(members, id))).join(', ')}
-                        className={`px-1.5 h-7 rounded-full text-sm border shadow-sm cursor-pointer ${ids.includes(currentUserId) ? 'bg-sky-500/20 border-sky-400/40' : 'bg-head border-line'}`}>
+                        className={`relative before:content-[''] before:absolute before:-inset-2 px-1.5 h-7 rounded-full text-sm border shadow-sm cursor-pointer ${ids.includes(currentUserId) ? 'bg-sky-500/20 border-sky-400/40' : 'bg-head border-line'}`}>
                         {em}{ids.length > 1 ? <span className="ml-0.5 text-xs text-fg2">{ids.length}</span> : null}
                       </button>
                     ))}
@@ -292,7 +299,7 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                 {active === m.id && (
                   <div className="mt-1 flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-head border border-line shadow-lg" onClick={e => e.stopPropagation()}>
                     {QUICK.map(em => (
-                      <button key={em} onClick={() => { onReact(m.id, em); setActive(null); }} className="w-10 h-10 text-xl rounded-full hover:bg-surf2 cursor-pointer" aria-label={`Reakcja ${em}`}>{em}</button>
+                      <button key={em} onClick={() => { onReact(m.id, em); setActive(null); }} className="w-11 h-11 text-xl rounded-full hover:bg-surf2 cursor-pointer" aria-label={`Reakcja ${em}`}>{em}</button>
                     ))}
                     <button onClick={() => { setReplyTo(m.id); setActive(null); inputRef.current?.focus(); }} className="tap flex items-center gap-1 px-3 rounded-full text-sm text-fg hover:bg-surf2 cursor-pointer"><CornerUpLeft className="w-4 h-4" />Odpowiedz</button>
                     {canDeleteFile && (
@@ -313,6 +320,7 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                 )}
               </div>
             </div>
+            </React.Fragment>
           );
         })}
       </div>
