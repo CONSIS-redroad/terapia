@@ -77,9 +77,9 @@ export const MeetingsPanel: React.FC<{
       {/* kalendarz miesiąca */}
       <div className="min-w-0">
         <div className="flex items-center justify-between mb-2">
-          <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded-full hover:bg-surf2 text-mut cursor-pointer" aria-label="Poprzedni miesiąc"><ChevronLeft className="w-4 h-4" /></button>
+          <button onClick={() => shiftMonth(-1)} className="tap min-w-11 inline-flex items-center justify-center rounded-full hover:bg-surf2 text-mut cursor-pointer" aria-label="Poprzedni miesiąc"><ChevronLeft className="w-5 h-5" /></button>
           <span className="text-sm font-semibold text-fg capitalize">{monthLabel}</span>
-          <button onClick={() => shiftMonth(1)} className="p-1.5 rounded-full hover:bg-surf2 text-mut cursor-pointer" aria-label="Następny miesiąc"><ChevronRight className="w-4 h-4" /></button>
+          <button onClick={() => shiftMonth(1)} className="tap min-w-11 inline-flex items-center justify-center rounded-full hover:bg-surf2 text-mut cursor-pointer" aria-label="Następny miesiąc"><ChevronRight className="w-5 h-5" /></button>
         </div>
         <div className="grid grid-cols-7 gap-1 text-center">
           {WEEKDAYS.map(w => <div key={w} className="text-xs uppercase tracking-wider text-mut2 py-1">{w}</div>)}
