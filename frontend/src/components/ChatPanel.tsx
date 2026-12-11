@@ -7,6 +7,7 @@ import type { Announcement, Attachment, Member, Message } from '../types/group';
 import { fmtRelative } from '../services/format';
 import { ACCEPT, checkFile, compressImage, fmtSize, MAX_USER_TOTAL, toAttachment } from '../services/files';
 import { Avatar } from './ProfilePanel';
+import { MessageBody } from './MessageBody';
 import { CHAT_EMOJI_PICKER, CHAT_QUICK_REACTIONS } from '../config/ui.config';
 
 // Reakcje i panel emotek — edytuj w src/config/ui.config.ts.
@@ -265,8 +266,8 @@ export const ChatPanel: React.FC<Props> = ({ messages, members, announcements, c
                         : <FileChip a={m.attachment} mine={mine} />
                   )}
                   {m.attachmentDeleted && <div className="mt-1 text-sm italic text-mut">🗑 Plik usunięty{m.attachmentDeleted === 'admin' ? ' przez prowadzącą' : ''}</div>}
-                  {/* tekst renderowany jako tekst — nigdy jako HTML */}
-                  {m.body && <div className="text-base lg:text-sm text-fg whitespace-pre-line break-words">{m.body}</div>}
+                  {/* tekst renderowany jako tekst — nigdy jako HTML; linki klikalne, YouTube z miniaturą */}
+                  {m.body && <MessageBody body={m.body} />}
                 </div>
                 {reacts.length > 0 && (
                   <div className={`-mt-1.5 flex flex-wrap gap-1 ${mine ? 'justify-end pr-2' : 'pl-2'}`}>
