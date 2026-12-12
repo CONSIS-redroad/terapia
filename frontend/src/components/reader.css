@@ -99,7 +99,9 @@
   color: var(--rd-ink); border-bottom: 1px solid var(--rd-rule); padding-bottom: 3px; margin: 1.6em 0 .7em; break-after: avoid; scroll-margin-top: 12px; }
 .rd h2:first-child { margin-top: 0; }
 .rd ul { margin: 0 0 1em; padding-left: 1.3em; }
+.rd ul:not([class]) { list-style: disc outside; } /* preflight Tailwinda zdejmuje punktory — przywracamy (Bartek 12.12) */
 .rd li { margin: 0 0 .35em; }
+.rd li::marker { color: var(--rd-accent); }
 .rd-quote { background: var(--rd-quote); border-left: 3px solid var(--rd-accent); padding: .7em .9em; margin: 1.1em 0; font-style: italic; color: var(--rd-ink2); border-radius: 0 8px 8px 0; break-inside: avoid; }
 .rd-callout { border-top: 2.5px solid var(--rd-ink); border-bottom: 2.5px solid var(--rd-ink); padding: .7em .4em; margin: 1.4em 0; text-align: center;
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-weight: 800; font-size: 1.05em; line-height: 1.35; text-transform: uppercase; letter-spacing: .03em;
